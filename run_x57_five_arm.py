@@ -51,6 +51,7 @@ RECOVERY_ARMS = ("lsbo_full_budget", "ra_lsbo_energy_interval", "ra_lsbo_energy_
 RECOVERY_RESULT = "e5fcec2710f1a8f3b5326974a76fff23f67ed917"
 RECOVERY_HASHES = {"run_plan.json": "6cf4dfe88c249a238d99ea61f905702d0d703bebe9fd4e1040d5dcf0346eea55",
                    "calls.jsonl": "22e5658d4c4dffaea7b1c18e6ba32bdd501d187315333a5ebf8197051fd4911c"}
+FLAT_CONFIRM_SEEDS = tuple(range(2026112901, 2026112907))
 RECOVERY_SEEDS = tuple(range(2026112801, 2026112807))
 COLD_EXTERNAL = ("logcei_screened_online", "scbo_screened_online")
 ARMS = NATIVE + EXTERNAL
@@ -308,6 +309,9 @@ def freeze(args, output):
         if getattr(args, "recovery_pool_pilot", False):
             seeds = RECOVERY_SEEDS if args.execute_rcaide else RECOVERY_SEEDS[:1]
             arms = RECOVERY_ARMS
+        if getattr(args, "flat_mean_confirmation", False):
+            seeds = FLAT_CONFIRM_SEEDS if args.execute_rcaide else FLAT_CONFIRM_SEEDS[:1]
+            arms = ("lsbo_full_budget", "ra_lsbo_energy_interval")
         rosters, seen = {}, set(historical_ids)
         for seed in seeds:
             _, records, audit = points(problem, seed, seen, initial_count)
@@ -357,6 +361,11 @@ def freeze(args, output):
             plan.update(schema="x57_posterior_screen_fork_v1", common_prefix=16, screened_probability=0.5)
     elif getattr(args, "recovery_pool_pilot", False):
         plan.update(schema="x57_recovery_pool_pilot_v1", shared_max_workers=min(4, args.workers))
+    if getattr(args, "flat_mean_confirmation", False):
+        plan.update(schema="x57_flat_mean_confirmation_v1", mean_switch_after=32, checkpoints=[32, 64],
+                    primary_endpoint="paired best feasible Wh at 64",
+                    secondary_endpoints=["first usable", "first 47500 Wh", "mean best feasible Wh at 33..64"],
+                    diagnostic="completed stall_speed violations at 33..64")
     return plan, problem, worker, reused
 
 
@@ -492,7 +501,7 @@ class Campaign:
                                             force_weighted=True, screen_after=16)
 
                 def ask():
-                    switched = (self.plan["schema"] == "x57_flat_mean_fork_v1" and
+                    switched = (self.plan["schema"] in ("x57_flat_mean_fork_v1", "x57_flat_mean_confirmation_v1") and
                                 len(adapter.history) >= self.plan["mean_switch_after"])
                     if switched:
                         adapter.optimizer.settings.use_prior = False
@@ -784,7 +793,7 @@ def run(args):
             msvcrt.locking(lockfile.fileno(), msvcrt.LK_NBLCK, 1)
         print("[prepare] Verifying the worker and building the frozen roster", flush=True)
         plan, problem, worker, reused = freeze(args, args.output)
-        external_arms = () if (getattr(args, "recovery_pool_pilot", False) or getattr(args, "risk_screen_fork", False) or getattr(args, "long_pair", False)) else (COLD_EXTERNAL if cold else EXTERNAL)
+        external_arms = () if (getattr(args, "recovery_pool_pilot", False) or getattr(args, "risk_screen_fork", False) or getattr(args, "long_pair", False) or getattr(args, "flat_mean_confirmation", False)) else (COLD_EXTERNAL if cold else EXTERNAL)
         services = {arm: ExternalService(args.external_python, problem.base, problem.config_path,
                                          args.output, arm, stack, cold=cold, mock=cold and not args.execute_rcaide)
                     for arm in external_arms}
@@ -831,6 +840,7 @@ def main():
     profile.add_argument("--recovery-pool-pilot", action="store_true")
     profile.add_argument("--risk-screen-fork", action="store_true")
     profile.add_argument("--long-pair", action="store_true")
+    profile.add_argument("--flat-mean-confirmation", action="store_true")
     profile.add_argument("--matched-external", action="store_true")
     parser.add_argument("--resume", action="store_true")
     parser.add_argument("--execute-rcaide", action="store_true")
@@ -843,6 +853,10 @@ def main():
         parser.error("The risk-screen fork supports checkpoints 16 and 32")
     if args.long_pair and args.checkpoint not in (32, 64, 128, 320):
         parser.error("The long paired comparison uses checkpoints 32, 64, 128, 320")
+    if args.flat_mean_confirmation:
+        if args.initial_replay is not None or args.checkpoint not in (32, 64):
+            parser.error("Flat-mean confirmation uses fresh initialization and checkpoints 32 or 64")
+        args.cold_baselines = True
     if args.recovery_pool_pilot or args.matched_external or args.risk_screen_fork or args.long_pair:
         args.cold_baselines = True
     if args.checkpoint is None:
