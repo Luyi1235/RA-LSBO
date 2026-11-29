@@ -349,6 +349,10 @@ def freeze(args, output):
                                           "per_seed": ARCHIVED_INITIAL})
         if long_pair:
             plan.update(schema="x57_long_pair_v1", common_prefix=32, checkpoints=[32, 64, 128, 320])
+            if getattr(args, "flat_mean_fork", False):
+                plan.update(schema="x57_flat_mean_fork_v1", checkpoints=[32, 64],
+                            mean_switch_after=32, seed_selection="Six archived development seeds",
+                            reference_suffix_commit="51c2e02a3e3ccca58d2c95603bac01fb2ae34e7d")
         elif fork:
             plan.update(schema="x57_posterior_screen_fork_v1", common_prefix=16, screened_probability=0.5)
     elif getattr(args, "recovery_pool_pilot", False):
@@ -388,6 +392,15 @@ class Campaign:
             if len(self.prefix) != len(plan["seeds"]) * len(self.arms) * (self.prefix_end - self.initial_count):
                 raise ValueError("Incomplete archived online prefix")
             self.cap -= len(self.prefix)
+        self.match_source = RECOVERY_RESULT
+        if plan["schema"] == "x57_flat_mean_fork_v1":
+            suffix = ROOT / "results/x57-frozen-long-pair-c71c32c1-64/calls.jsonl"
+            verified_hash(suffix, "acaffd5a96e6235630ea604cad00d5bb66b8f2c99b57eaef240784e272772d89")
+            self.reference_online = {r["task_id"]: r for r in read_events(suffix) if r["event"] == "settled"}
+            expected = {f"seed-{s}/{a}/{i:03d}" for s in plan["seeds"] for a in self.arms for i in range(33, 65)}
+            if set(self.reference_online) != expected:
+                raise ValueError("Archived control suffix differs from the 384 paired slots")
+            self.match_source = plan["reference_suffix_commit"]
         self.progress = CampaignProgress(total, shared_total, args.workers)
         self.initial = {}
         self.qualification = {}
@@ -409,7 +422,7 @@ class Campaign:
         ref = self.reference_online.get(job)
         if (ref and not out.exists() and (key, candidate, phase) ==
                 (ref["candidate_id"], ref["candidate"], ref["phase"])):
-            self.matched_feedback[job] = {"candidate_id": key, "proposal": proposal, "source": RECOVERY_RESULT}
+            self.matched_feedback[job] = {"candidate_id": key, "proposal": proposal, "source": self.match_source}
             self.progress.settle(job, ref["feedback"], shared=False, replayed=True)
             return {**{k: v for k, v in ref.items() if k not in ("event", "task_id")},
                     "source_id": job, "proposal": proposal}
@@ -479,7 +492,13 @@ class Campaign:
                                             force_weighted=True, screen_after=16)
 
                 def ask():
+                    switched = (self.plan["schema"] == "x57_flat_mean_fork_v1" and
+                                len(adapter.history) >= self.plan["mean_switch_after"])
+                    if switched:
+                        adapter.optimizer.settings.use_prior = False
                     point, phase, info = adapter.ask()
+                    if switched:
+                        info = {**info, "performance_gp_use_learned_mean": False}
                     return point.to_dict(), phase, info
 
                 return self.advance(seed, arm, output, ask, adapter.tell, adapter.checkpoint)
@@ -806,6 +825,8 @@ def main():
     parser.add_argument("--workers", type=int, choices=range(1, 13), default=12)
     parser.add_argument("--checkpoint", type=int, choices=range(ARCHIVED_INITIAL, HORIZON + 1))
     parser.add_argument("--cold-baselines", action="store_true")
+    parser.add_argument("--flat-mean-fork", action="store_true",
+                        help="Use a constant objective GP mean for both long-pair policies after evaluation 32")
     profile = parser.add_mutually_exclusive_group()
     profile.add_argument("--recovery-pool-pilot", action="store_true")
     profile.add_argument("--risk-screen-fork", action="store_true")
@@ -816,6 +837,8 @@ def main():
     args = parser.parse_args()
     if (args.matched_external or args.risk_screen_fork or args.long_pair) and (args.initial_replay is None or not args.execute_rcaide):
         parser.error("--matched-external requires the archived --initial-replay and --execute-rcaide")
+    if args.flat_mean_fork and (not args.long_pair or args.checkpoint not in (32, 64)):
+        parser.error("--flat-mean-fork requires --long-pair with checkpoint 32 or 64")
     if args.risk_screen_fork and args.checkpoint not in (16, 32):
         parser.error("The risk-screen fork supports checkpoints 16 and 32")
     if args.long_pair and args.checkpoint not in (32, 64, 128, 320):
