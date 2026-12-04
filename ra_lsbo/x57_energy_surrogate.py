@@ -17,11 +17,13 @@ SETTINGS = MixedGPSettings(signal_variance=.15**2, exact_noise=1e-4,
                            stable_tail_moments=True, max_sweeps=120)
 
 
-def energy_training_row(row, evidence_id, distance, prefix_energy, use_interval):
+def energy_training_row(row, evidence_id, distance, prefix_energy, use_interval, *, exact_only=False):
     feedback = row["feedback"]
     value = feedback["constraints"].get(CONSTRAINT)
     if feedback["completion"] is True and finite(value):
         return OutputObservation("exact", evidence_id, value=value), None
+    if exact_only:
+        return OutputObservation("missing", evidence_id, reason="ablation_exact_only"), None
     metrics = row["worker_result"].get("metrics") or {}
     if (feedback["outcome"] not in ("numerical_nonconvergence", ENGINEERING_STOP) or value is not None
             or metrics.get("mda_evaluated") is not True
@@ -144,6 +146,12 @@ class EnergyAcquisition:
         self.model = native.model
         self.fit_diagnostics = {k: v for k, v in native.fit_diagnostics.items() if k != CONSTRAINT}
         self.energy = energy
+
+    def disable_native_solver_weighting(self):
+        self.native.domain_model = None
+        self.native.success_model = None
+        self.native.success_rate = 1.0
+        self.fit_diagnostics.pop("solver_discharge_domain", None)
 
     def log_acquisition(self, features):
         return self.native.log_acquisition(features) + self.energy.log_probability(features).squeeze(-1)

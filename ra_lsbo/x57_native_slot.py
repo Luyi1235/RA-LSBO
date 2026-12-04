@@ -84,7 +84,8 @@ def posterior_screen(native, candidates, scores, surrogate, rep, *, screen_after
                       "changed": original != selected}
 
 
-def configure_native_search(optimizer, *, reserve, joint_final=False, audit=False, force_weighted=False, screen_after=None):
+def configure_native_search(optimizer, *, reserve, joint_final=False, audit=False, force_weighted=False, screen_after=None,
+                            engineering_only=False):
     """Adapt only the pinned method; do not patch the physical module or other arms."""
     original = type(optimizer).propose
     source = dedent(inspect.getsource(original))
@@ -155,7 +156,8 @@ def configure_native_search(optimizer, *, reserve, joint_final=False, audit=Fals
 
         def capture(surrogate, rep):
             result = refine_surrogate(surrogate, rep)
-            trace["weighted"] = getattr(result, "completion", None) is not None
+            trace["weighted"] = (getattr(result, "completion", None) is not None
+                                 or (engineering_only and getattr(result, "energy", None) is not None))
             return result
 
         point, info = adapted(native, phase, refine_surrogate=capture if refine_surrogate else None)

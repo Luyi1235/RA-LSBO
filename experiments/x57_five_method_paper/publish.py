@@ -7,12 +7,16 @@ import shutil
 import subprocess
 from tempfile import TemporaryDirectory
 
-from run import ROOT, BUDGET, calls, launcher_module
+if __package__:
+    from .run import ROOT, BUDGET, calls, launcher_module
+else:
+    from run import ROOT, BUDGET, calls, launcher_module
 
 
-def publish(output):
+def publish(output, *, expected_calls=None, extra_patterns=()):
     report = json.loads((output / "report.json").read_bytes())
-    if report["status"] != "complete" or report["settled_total"] != calls(BUDGET):
+    expected = calls(BUDGET) if expected_calls is None else expected_calls
+    if report["status"] != "complete" or report["settled_total"] != expected:
         raise ValueError("Only a complete Formal320 campaign can be archived")
     code = json.loads((output / "run_plan.json").read_bytes())["code_sha"]
     launcher = launcher_module()
@@ -28,7 +32,7 @@ def publish(output):
             target = tree / "results" / output.name
             target.mkdir()
             for pattern in ("run_plan.json", "distance_47.5.json", "report.json",
-                            "summary_*.json", "paired_*.csv", "*.launch.log", "launch.*.log"):
+                            "summary_*.json", "paired_*.csv", "*.launch.log", "launch.*.log", *extra_patterns):
                 for file in output.glob(pattern):
                     shutil.copy2(file, target / file.name)
             # Split by seed to stay below the GitHub per-file limit.

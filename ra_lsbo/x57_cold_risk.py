@@ -17,24 +17,33 @@ from .x57_energy_surrogate import (
 )
 
 
-def _kernel(left, right, divisor):
+def _kernel(left, right, divisor, *, branch_isolated=False):
     delta = left.unsqueeze(-2) - right
     radius = 5.**.5 * torch.linalg.vector_norm(delta[..., :-3] / divisor, dim=-1)
     latent = (1 + radius + radius.square() / 3) * torch.exp(-radius)
     ordinal = torch.exp(-.5 * delta[..., -3].square())
     same_layout = (delta[..., -2] == 0).to(latent.dtype)
     same_branch = (delta[..., -1] == 0).to(latent.dtype)
-    return .5 * latent + .25 * (ordinal + .5 * (same_layout + same_branch))
+    full = .5 * latent + .25 * (ordinal + .5 * (same_layout + same_branch))
+    return full * same_branch if branch_isolated else full
 
 
 class X57TimingGP(MixedObservationGP):
+    branch_isolated = False
+
     def _kernel(self, left, right):
         return _kernel(torch.from_numpy(left), torch.from_numpy(right),
-                       torch.as_tensor(self._scales[:-3])).numpy()
+                       torch.as_tensor(self._scales[:-3]),
+                       branch_isolated=self.branch_isolated).numpy()
+
+
+class BranchIsolatedTimingGP(X57TimingGP):
+    branch_isolated = True
 
 
 class CompletionPosterior:
-    def __init__(self, rep, candidates, evidence, seed):
+    def __init__(self, rep, candidates, evidence, seed, *, branch_isolated=False):
+        self.branch_isolated = branch_isolated
         space = rep.space
         configurations = space.configurations()
         self.grammar_features = torch.cat((torch.tensor(np.stack([space.mask(d) for d in configurations])),
@@ -51,7 +60,8 @@ class CompletionPosterior:
         # The fixed reference head scales by these groups before using length 0.5.
         self.divisor = .5 * torch.as_tensor(group_divisors(
             2 * self.n_continuous + n_latent, self.n_continuous, .4, 1.5))
-        model = X57TimingGP(self.features(candidates).numpy(), evidence, seed=seed, settings=MixedGPSettings(
+        gp_type = BranchIsolatedTimingGP if branch_isolated else X57TimingGP
+        model = gp_type(self.features(candidates).numpy(), evidence, seed=seed, settings=MixedGPSettings(
             length_scale=tuple(self.divisor.tolist() + [1., 1., 1.]), stable_tail_moments=True))
         if not model.diagnostics["converged"]:
             raise FloatingPointError("Completion EP did not converge")
@@ -75,7 +85,8 @@ class CompletionPosterior:
         return self._log_probability(torch.cat((features, metadata), dim=-1))
 
     def _log_probability(self, augmented):
-        cross = _kernel(augmented, self.interval_inputs, self.divisor)
+        cross = _kernel(augmented, self.interval_inputs, self.divisor,
+                        branch_isolated=self.branch_isolated)
         projection = torch.cholesky_solve(cross.unsqueeze(-1), self.factor).squeeze(-1)
         mean = cross @ self.mean_weights
         variance = 1. - (projection * cross).sum(-1)
@@ -113,7 +124,8 @@ def latent_pool(native, phase, mixed_candidate_pool, limit):
     return points + mixed_candidate_pool(native, limit - len(points), target, keys)
 
 
-def propose(native, history, arm, mixed_candidate_pool, risk_pool_size, *, fit_energy=None, recovery=None):
+def propose(native, history, arm, mixed_candidate_pool, risk_pool_size, *, fit_energy=None, recovery=None,
+            branch_isolated=False, completion_enabled=True):
     phase = native.search_phase()
     if arm == "lsbo_full_budget":
         candidate, info = native.propose(phase)
@@ -135,9 +147,12 @@ def propose(native, history, arm, mixed_candidate_pool, risk_pool_size, *, fit_e
 
     def fit(rep):
         candidates, values = zip(*evidence)
-        return CompletionPosterior(rep, candidates, values, native.settings.seed)
+        return CompletionPosterior(rep, candidates, values, native.settings.seed,
+                                   branch_isolated=branch_isolated)
 
     def fallback(reason):
+        if not completion_enabled:
+            raise FloatingPointError(f"Cannot preserve no_risk_head in fallback: {reason}")
         point, native_info = native.propose(phase)
         return point, phase, {**native_info, **info, "risk_fallback": reason}
 
@@ -165,7 +180,9 @@ def propose(native, history, arm, mixed_candidate_pool, risk_pool_size, *, fit_e
         if not pool:
             return fallback("no_screened_cold_candidates")
         log_completion = np.zeros(len(pool))
-        if evidence:
+        if not completion_enabled:
+            info["completion_disabled"] = True
+        elif evidence:
             try:
                 log_completion = fit(rep).log_probabilities(pool)
                 if not np.isfinite(log_completion).all():
@@ -204,7 +221,7 @@ def propose(native, history, arm, mixed_candidate_pool, risk_pool_size, *, fit_e
         return pool[index], phase, {**info, **selected,
                                     "candidate_count": len(pool),
                                     "candidate_list_sha256": digest([p.to_dict() for p in pool]),
-                                    "p_complete": None if "completion_fallback" in info else
+                                    "p_complete": None if not completion_enabled or "completion_fallback" in info else
                                     float(np.exp(log_completion[index]))}
 
     state = {"risk_mode": "native_recovery_or_exploration"}
@@ -218,6 +235,12 @@ def propose(native, history, arm, mixed_candidate_pool, risk_pool_size, *, fit_e
                 surrogate = with_energy(surrogate, rep)
             except RISK_ERRORS:
                 state["engineering_fallback"] = "invalid_engineering_posterior"
+        if not completion_enabled:
+            if not isinstance(surrogate, EnergyAcquisition):
+                raise FloatingPointError("Exact-only energy posterior required for no_risk_head")
+            surrogate.disable_native_solver_weighting()
+            state["risk_mode"] = "engineering_only_native_search"
+            return surrogate
         if not evidence:
             state["completion_fallback"] = "no_supported_completion_feedback"
             return surrogate
