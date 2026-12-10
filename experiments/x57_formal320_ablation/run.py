@@ -16,7 +16,7 @@ sys.path.insert(0, str(ROOT))
 from experiments.x57_formal320_ablation import preflight
 from experiments.x57_five_method_paper import run as formal
 from experiments.x57_five_method_paper.durable import locked, read, write
-from ra_lsbo.x57_formal_native import FormalNative, TORCH_LOCK
+from ra_lsbo.x57_formal_native import FormalNative, PI_ARMS, TORCH_LOCK
 
 import torch
 
@@ -39,7 +39,7 @@ class Campaign(formal.Campaign):
             if row["event"] == "settled":
                 self.rows[row["task_id"]] = row
             progress = (f"{row['seed']} {row['arm']} {row['evaluation']} {row['event']} "
-                  f"settled={len(self.rows)}/{preflight.NEW_CALLS} "
+                  f"settled={len(self.rows)}/{self.plan['expected_calls']} "
                   f"workers={self.active}/{self.plan['workers']} "
                   f"elapsed={time.monotonic() - self.clock:.0f}s "
                         f"utc={row.get('finished_at_utc') or formal.utc_now()}")
@@ -52,10 +52,13 @@ class Campaign(formal.Campaign):
             native_dir = Path(scratch) / "optimizer"
             with TORCH_LOCK, self.slot():
                 adapter = FormalNative(self.problem, arm, seed, initial, native_dir)
-            for position in range(33, preflight.ENDS[arm] + 1):
+            for position in range(33, self.plan["ends"][arm] + 1):
                 with TORCH_LOCK, self.slot():
                     adapter.optimizer.settings.use_prior = position < 33
                     point, phase, info = adapter.ask()
+                    if arm in PI_ARMS and info["risk_stage"] == "performance":
+                        if info.get("performance_acquisition") != "log_probability_of_improvement":
+                            raise ValueError(f"Missing PI performance score at {seed}/{arm}/{position}")
                 row = self.evaluate(seed, arm, position, dict(
                     candidate=point.to_dict(), phase=phase,
                     proposal=dict(info, performance_gp_use_learned_mean=position < 33)))
@@ -64,9 +67,9 @@ class Campaign(formal.Campaign):
 
     def run_trajectories(self, trajectories):
         self.recover()
-        with ThreadPoolExecutor(max_workers=len(formal.SEEDS) * len(preflight.ENDS)) as executor:
+        with ThreadPoolExecutor(max_workers=len(formal.SEEDS) * len(self.plan["ends"])) as executor:
             futures = {executor.submit(self.trajectory, seed, arm, trajectories[seed][:32]):
-                       (seed, arm) for arm in reversed(preflight.ENDS) for seed in formal.SEEDS}
+                       (seed, arm) for arm in reversed(self.plan["ends"]) for seed in formal.SEEDS}
             try:
                 for future in as_completed(futures):
                     seed, arm = futures[future]
@@ -79,10 +82,13 @@ class Campaign(formal.Campaign):
             except BaseException:
                 self.halt.set()
                 raise
-        return not self.errors and len(self.rows) == preflight.NEW_CALLS
+        return not self.errors and len(self.rows) == self.plan["expected_calls"]
 
 
-def main():
+def main(*, ends=None, name="x57-formal320-risk-ablation", report_export=None):
+    if ends is None:
+        ends = preflight.ENDS
+    expected_calls = len(formal.SEEDS) * sum(end - formal.INITIAL for end in ends.values())
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--workspace", type=Path, default=formal.WORKSPACE)
     parser.add_argument("--archive", type=Path)
@@ -108,10 +114,10 @@ def main():
     with locked(workspace / ".x57-formal320.lock"):
         runs = workspace / "runs"
         runs.mkdir(exist_ok=True)
-        pointer = runs / "x57-formal320-risk-ablation-active.json"
+        pointer = runs / f"{name}-active.json"
         stamp = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S")
         output = args.output or (Path(read(pointer)["output"]) if pointer.exists() else
-                                 runs / f"x57-formal320-risk-ablation-{stamp}")
+                                 runs / f"{name}-{stamp}")
         output = output.resolve()
         output.mkdir(parents=True, exist_ok=True)
         args.workspace = workspace
@@ -123,10 +129,10 @@ def main():
             preflight.verify_fixtures(problem, archived, seed, trajectories[seed][:32])
         plan_path = output / "run_plan.json"
         previous = read(plan_path) if plan_path.exists() else None
-        plan = dict(schema="x57_formal320_risk_ablation_v1", code_sha=code,
+        plan = dict(schema=name.replace("-", "_") + "_v1", code_sha=code,
                     source_sha=preflight.SOURCE, contract_id=problem.contract_id,
                     workers=args.workers or (previous["workers"] if previous else 12),
-                    ends=preflight.ENDS, expected_calls=preflight.NEW_CALLS, shared_rows=192,
+                    ends=ends, expected_calls=expected_calls, shared_rows=192,
                     seeds=list(formal.SEEDS), optimizer_budget=320,
                     distance_nmi=47.5, target_Wh=47500, terminal_energy_cap_Wh=47000,
                     confirmation_exclusions=formal.exclusions(prereg),
@@ -145,14 +151,16 @@ def main():
             complete = campaign.run_trajectories(trajectories)
         finally:
             write(report_path, dict(status="complete" if not campaign.errors
-                                    and len(campaign.rows) == preflight.NEW_CALLS else "incomplete",
-                                    settled_total=len(campaign.rows), planned_new_rcaide_calls=preflight.NEW_CALLS,
+                                    and len(campaign.rows) == expected_calls else "incomplete",
+                                    settled_total=len(campaign.rows), planned_new_rcaide_calls=expected_calls,
                                     history_reused=192, peak_compute_workers=max(campaign.peak,
                                         previous_report.get("peak_compute_workers", 0)), errors=campaign.errors))
         if not complete:
             raise SystemExit(1)
-        from experiments.x57_formal320_ablation.report import export
-        export(output, trajectories)
+        if report_export is None:
+            from experiments.x57_formal320_ablation.report import export as report_export
+        report_export(output, trajectories)
+        return output
 
 
 if __name__ == "__main__":

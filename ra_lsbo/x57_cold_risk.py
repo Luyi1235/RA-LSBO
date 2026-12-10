@@ -3,6 +3,7 @@
 from copy import copy
 
 import numpy as np
+from botorch.acquisition.analytic import LogProbabilityOfImprovement
 from scipy.linalg import cho_solve
 import torch
 
@@ -125,7 +126,7 @@ def latent_pool(native, phase, mixed_candidate_pool, limit):
 
 
 def propose(native, history, arm, mixed_candidate_pool, risk_pool_size, *, fit_energy=None, recovery=None,
-            branch_isolated=False, completion_enabled=True):
+            branch_isolated=False, completion_enabled=True, use_log_pi=False):
     phase = native.search_phase()
     if arm == "lsbo_full_budget":
         candidate, info = native.propose(phase)
@@ -230,6 +231,14 @@ def propose(native, history, arm, mixed_candidate_pool, risk_pool_size, *, fit_e
 
     def weighted(surrogate, rep):
         nonlocal posterior, ranking
+        if use_log_pi:
+            ei = surrogate.improvement
+            if ei is None:
+                raise ValueError("The PI performance stage requires a feasible incumbent")
+            surrogate = copy(surrogate)
+            surrogate.improvement = LogProbabilityOfImprovement(
+                ei.model, best_f=ei.best_f, maximize=ei.maximize)
+            state["performance_acquisition"] = "log_probability_of_improvement"
         if fit_energy:
             try:
                 surrogate = with_energy(surrogate, rep)

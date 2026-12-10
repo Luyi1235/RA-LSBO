@@ -16,6 +16,7 @@ from .x57_native_slot import configure_native_search
 ARMS = ("lsbo_full_budget", "ra_lsbo_energy_sign", "ra_lsbo_energy_interval")
 RECOVERY_ARM = "ra_lsbo_energy_interval_recovery_pool"
 ABLATION_ARMS = ("no_partial_energy", "no_cross_branch_completion", "no_risk_head")
+PI_ARMS = ("ra_interval_log_pi", "ra_exact_energy_log_pi")
 TOTAL_BUDGET = 320
 CHECKPOINTS = {
     8: (8, 16, 24, 32, 48, 64, 128, 256, 320),
@@ -29,7 +30,7 @@ class FormalNative:
     """Separate paid dispatch from the native optimizer's sequential updates."""
 
     def __init__(self, problem, arm, seed, initial, output):
-        if arm not in (*ARMS, RECOVERY_ARM, *ABLATION_ARMS) or len(initial) not in CHECKPOINTS:
+        if arm not in (*ARMS, RECOVERY_ARM, *ABLATION_ARMS, *PI_ARMS) or len(initial) not in CHECKPOINTS:
             raise ValueError("Unsupported formal arm or shared initialization size")
         self.problem, self.arm, self.seed, self.output = problem, arm, seed, Path(output)
         self.initial, self.online, self.history = [], [], []
@@ -74,7 +75,7 @@ class FormalNative:
     def _fit_energy(self, representation, bounds):
         evidence = [energy_training_row(row, f"{row['evaluation']}:{row['candidate_id']}", self.distance,
                                        prefix_energy, self.arm != ARMS[1],
-                                       exact_only=self.arm in ("no_partial_energy", "no_risk_head"))[0]
+                                       exact_only=self.arm in ("no_partial_energy", "no_risk_head", PI_ARMS[1]))[0]
                     for row in self.history]
         return EnergyPosterior(representation, [obs.candidate for obs in self.optimizer.observations],
                                evidence, self.seed, bounds)
@@ -103,7 +104,7 @@ class FormalNative:
                 self.native.mixed_candidate_pool, 512, recovery=extra,
                 fit_energy=None if self.arm == ARMS[0] else self._fit_energy,
                 branch_isolated=self.arm == "no_cross_branch_completion",
-                completion_enabled=self.arm != "no_risk_head")
+                completion_enabled=self.arm != "no_risk_head", use_log_pi=self.arm in PI_ARMS)
         self.pending = (self.problem.space.key(point), phase)
         return point, phase, proposal
 
