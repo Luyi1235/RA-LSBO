@@ -1,0 +1,9 @@
+# X-57 stall constraint and joint ranking replay
+
+Open the diagnostic worktree in PyCharm, select the original `Rcaide_vsp` interpreter, and run `experiments/x57_stall_replay/run.py`. The default replays through evaluation 128 and limits workers to 12. Nine independent trajectories run with one numerical thread apiece. `--workers` can lower concurrency and `--through` supports a short smoke replay. The run creates a timestamped directory under `runs` unless `--output` specifies a new directory.
+
+The entry reads Git blobs from the three result commits listed in `run.py`. The existing `x57-five-methods`, `x57-formal320-risk-ablation`, and `x57-formal320-energy-prefix` worktrees must match the respective `code_sha` fields of those result plans. `--workspace` locates the worktrees and the original qualification fixture. The frozen environment, physical identity, and worker source hash are checked before replay. The physical problem has MDA disabled, and every native update receives a settled result from its archive.
+
+`stage_by_seed.csv` covers the six formal seeds and the 130363 comparison trajectories. `seed130363_focus.csv` covers the requested focus steps. `seed130363_candidates.csv` records alternatives and their score contributions. `mismatches.csv` inventories mismatches. If a proposal mismatches, the next historical update still uses the archived observation and subsequent rows record the number of preceding mismatches. The candidate table attaches truth only when the candidate was evaluated at that exact step. Per-step predictions are written to local scratch before current feedback is joined.
+
+`verify.py <output>` checks coverage, factor sums, candidate truth assignment, and best feasible energies against archived checkpoint tables. `report.md` and `seed130363_timeline.{pdf,png}` summarize the replay.
