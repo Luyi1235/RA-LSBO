@@ -1,4 +1,4 @@
-﻿"""Matched two-query replay against sealed aircraft observations."""
+"""Matched two-query replay against sealed aircraft observations."""
 import argparse
 from concurrent.futures import ProcessPoolExecutor, as_completed
 from dataclasses import replace
@@ -176,11 +176,11 @@ def added_call(position, initial_n):
     return None if position is None else max(0, position - initial_n)
 
 
-def pairs(rows, steps):
+def pairs(rows, steps, arms=ARMS, contrasts=CONTRASTS):
     choices = {(r['condition'], r['seed'], r['initial_n'], r['arm'], r['step']): r['candidate_sha256'] for r in steps}
-    for offset in range(0, len(rows), len(ARMS)):
-        results = {r['arm']: r for r in rows[offset:offset+len(ARMS)]}
-        for left, right in CONTRASTS:
+    for offset in range(0, len(rows), len(arms)):
+        results = {r['arm']: r for r in rows[offset:offset+len(arms)]}
+        for left, right in contrasts:
             a, b = results[left], results[right]
             key = tuple(a[k] for k in ('condition', 'seed', 'initial_n'))
             x, y = a['best_Wh'], b['best_Wh']
@@ -198,7 +198,7 @@ def pairs(rows, steps):
             yield row
 
 
-def summaries(rows, paired):
+def summaries(rows, paired, arms=ARMS, contrasts=CONTRASTS):
     for condition in sorted(TARGETS):
         for initial in (8, 16):
             for cohort in ('all', 'zero_feasible', 'already_feasible'):
@@ -206,7 +206,7 @@ def summaries(rows, paired):
                     return (row['condition'] == condition and row['initial_n'] == initial
                             and (cohort == 'all' or (row['initial_feasible'] == 0) == (cohort == 'zero_feasible')))
                 meta = dict(condition=condition, initial_n=initial, cohort=cohort)
-                for arm in ARMS:
+                for arm in arms:
                     group = [r for r in rows if included(r) and r['arm'] == arm]
                     n = len(group)
                     yield dict(meta, arm=arm, n=n, no_feasible=sum(r['no_feasible'] for r in group),
@@ -215,7 +215,7 @@ def summaries(rows, paired):
                                first_feasible_by_two=sum(not r['no_feasible'] for r in group),
                                at_target_initial=sum(r['initial_already_at_target'] for r in group),
                                at_target_by_two=sum(r['first_target'] is not None for r in group))
-                for left, right in CONTRASTS:
+                for left, right in contrasts:
                     contrast = f'{left}-{right}'
                     group = [r for r in paired if included(r) and r['contrast'] == contrast]
                     n = len(group)
