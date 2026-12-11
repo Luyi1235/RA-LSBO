@@ -1,0 +1,9 @@
+# X-57 cold-start four-arm experiment
+
+Run `run.py` in PyCharm with `Rcaide_vsp` and working directory at the repository root. A fresh run uses a timestamped folder under `D:/RA-LSBO/runs`. Running the same entry with no arguments resumes the latest unfinished batch. An explicit resume uses `--resume --output DIRECTORY` with the original worker cap. `--prepare-only` uses archived fixtures for zero-call verification. The checked-in plan freezes 96 fresh initial designs. The chosen seed IDs had no matches in existing JSON or Python files under the two local experiment repositories at the time of freezing.
+
+A run performs 96 shared and 1,248 online evaluations. The 8-point arms can only see their own shared eight points before their first proposal. The 16-point arms see the nested 16. Checkpoint eight is a prefix report for those arms. Only `n8_interval` actively asks at positions 9 to 16. The same-pool sign audit uses the fitted representation and all non-energy score factors from the actual selection. If the energy fit or ranked pool is unavailable, an explicit status is recorded.
+
+The worker protocol preserves started task identities and completed responses on disk. Recovery first checks surviving workers and settles verified responses. It replays proposals from settled feedback and compares them with frozen dispatch records. A charged task with a missing response blocks that trajectory and appears in the monitor for review. Resume uses the same code, plan and verified environment. The batch automatically archives the report, checkpoints, paired tables, audit and compressed ledger when all 1,344 evaluations settle. `publish.py DIRECTORY` can retry publication if GitHub is temporarily unavailable.
+
+Open `Watch-X57-Cold-Nested-Four.cmd` to view the active batch and the current physical worker count. It reads saved progress once per minute. The worker cap includes fit and evaluation work.

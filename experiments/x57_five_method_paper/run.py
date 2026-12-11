@@ -106,6 +106,10 @@ class Halted(Exception):
 
 
 class Campaign:
+    worker_entry = ENTRY
+    initial_by_arm = dict.fromkeys(ARMS, INITIAL)
+    expected_total = calls(BUDGET)
+
     def __init__(self, output, plan, problem, env):
         self.output, self.plan, self.problem, self.env = output, plan, problem, env
         self.slots = BoundedSemaphore(plan["workers"])
@@ -153,7 +157,7 @@ class Campaign:
             if row["event"] == "settled":
                 self.rows[row["task_id"]] = row
             print(f"formal320 seed={row['seed']} arm={row['arm']} evaluation={row['evaluation']} "
-                  f"{row['event']} settled={len(self.rows)}/{calls(BUDGET)} "
+                  f"{row['event']} settled={len(self.rows)}/{self.expected_total} "
                   f"workers={self.active}/{self.plan['workers']} elapsed={monotonic() - self.clock:.0f}s",
                   flush=True)
             if row["event"] == "settled" and row["feedback"]["outcome"] != "infrastructure_error":
@@ -204,7 +208,7 @@ class Campaign:
                 or candidate_id in self.plan["confirmation_exclusions"]):
             raise ValueError(f"Invalid proposal for {task}")
         context = dict(task_id=task, call_id=task, source_id=task, seed=seed, arm=arm, evaluation=position,
-                       online=0 if arm == "shared" else position - INITIAL, phase=proposal["phase"],
+                       online=0 if arm == "shared" else position - self.initial_by_arm[arm], phase=proposal["phase"],
                        candidate=proposal["candidate"], candidate_id=candidate_id, precheck=checks,
                        proposal=proposal["proposal"], backend="rcaide", worker_dir=str(folder))
         if intent.exists():
@@ -227,7 +231,7 @@ class Campaign:
                     write(intent, row_intent)
                     self.event(row_intent)
                     with (folder / "solver.log").open("ab") as log:
-                        child = subprocess.Popen([sys.executable, "-B", "-u", "-X", "faulthandler", str(ENTRY),
+                        child = subprocess.Popen([sys.executable, "-B", "-u", "-X", "faulthandler", str(self.worker_entry),
                                                   "--physical-worker", str(folder)], cwd=self.problem.base,
                                                  env=self.env, stdout=log, stderr=subprocess.STDOUT,
                                                  creationflags=subprocess.CREATE_NEW_PROCESS_GROUP)

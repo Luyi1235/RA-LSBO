@@ -18,6 +18,7 @@ RECOVERY_ARM = "ra_lsbo_energy_interval_recovery_pool"
 TOTAL_BUDGET = 320
 CHECKPOINTS = {
     8: (8, 16, 24, 32, 48, 64, 128, 256, 320),
+    16: (16, 32, 48, 64, 128, 256, 320),
     32: (32, 48, 64, 128, 256, 320),
     64: (64, 72, 96, 128, 192, 256, 320),
 }
@@ -36,6 +37,7 @@ class FormalNative:
         self.native = importlib.import_module("lsbo.optimizer")
         self.settings = self.native.Settings(seed=seed, initial=len(initial), budget=TOTAL_BUDGET)
         self.pending = None
+        self.final_audit = None
         self.native_stop_positions = []
         self.output.mkdir(parents=True, exist_ok=False)
         with TORCH_LOCK, torch.random.fork_rng(devices=[]):
@@ -51,9 +53,14 @@ class FormalNative:
                     adapter = ObservationAdapter(problem.problem, self.native.Evaluation, native_feedback=True)
                     self.recovery = self.native.Optimizer(adapter, self.settings, path)
             if arm != ARMS[0]:
-                configure_native_search(self.optimizer, reserve=True, joint_final=True, force_weighted=True)
+                configure_native_search(self.optimizer, reserve=True, joint_final=True, force_weighted=True,
+                                        final_audit=self._audit_final)
             for row in initial:
                 self.initial.append(self._accept(row, "initial"))
+
+    def _audit_final(self, *args):
+        if self.final_audit is not None:
+            self.final_audit(*args)
 
     def _accept(self, row, phase):
         position = len(self.history) + 1
@@ -96,7 +103,8 @@ class FormalNative:
                         raise RuntimeError("Unexpected native recovery candidate source")
             point, phase, proposal = propose(
                 self.optimizer, self.history, self.arm if self.arm == ARMS[0] else "structured_sign",
-                self.native.mixed_candidate_pool, 512, recovery=extra, fit_energy=None if self.arm == ARMS[0] else self._fit_energy)
+                self.native.mixed_candidate_pool, 512, recovery=extra, fit_energy=None if self.arm == ARMS[0] else self._fit_energy,
+                final_audit=self.final_audit)
         self.pending = (self.problem.space.key(point), phase)
         return point, phase, proposal
 

@@ -113,7 +113,7 @@ def latent_pool(native, phase, mixed_candidate_pool, limit):
     return points + mixed_candidate_pool(native, limit - len(points), target, keys)
 
 
-def propose(native, history, arm, mixed_candidate_pool, risk_pool_size, *, fit_energy=None, recovery=None):
+def propose(native, history, arm, mixed_candidate_pool, risk_pool_size, *, fit_energy=None, recovery=None, final_audit=None):
     phase = native.search_phase()
     if arm == "lsbo_full_budget":
         candidate, info = native.propose(phase)
@@ -195,6 +195,8 @@ def propose(native, history, arm, mixed_candidate_pool, risk_pool_size, *, fit_e
             info["engineering_energy_fit"] = head.audit()
             info["modeled_engineering_constraints"] = ["usable_energy", *models]
         index = max(range(len(pool)), key=lambda i: (scores[i], native.space.key(pool[i])))
+        if final_audit is not None and fit_energy:
+            final_audit(pool, scores, head, rep)
         if fit_energy:
             info["p_usable_energy"] = float(energy_probabilities[index])
             info["engineering_log_probability"] = float(log_engineering[index])
