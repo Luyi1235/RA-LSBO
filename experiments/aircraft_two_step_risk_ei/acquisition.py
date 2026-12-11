@@ -1,6 +1,7 @@
 """Feasibility-first one- and two-query acquisition under shared posteriors."""
 import numpy as np
 from scipy.special import ndtr
+from ra_lsbo.risk_core.mixed_gp import _truncated_moments
 
 from aircraft_risk_acquisition import posterior_cross_covariance
 from aircraft_timing_interval_value import deficit_edges
@@ -25,8 +26,18 @@ def after_success(incumbent, fantasy_energy):
     return fantasy_energy if incumbent is None else np.minimum(incumbent, fantasy_energy)
 
 
+def lower_bound_ei(incumbent, bounds, first_mean, first_sd, second_mean, second_sd, rho):
+    """Moment matched follow-up posterior given a lower-censored first energy."""
+    cutoffs = (np.log(bounds / ENERGY_SCALE_WH) - first_mean) / first_sd
+    shift, variance = np.asarray([_truncated_moments(cutoff, np.inf, stable_tail=True)
+                                  for cutoff in cutoffs]).T
+    mean = second_mean + shift[:, None] * rho * second_sd
+    sd = second_sd * np.sqrt(np.maximum(0., 1. - rho**2 + variance[:, None] * rho**2))
+    return expected_improvement(incumbent, mean, sd)
+
+
 def rollout(incumbent, candidates, settings, timing, feasible, timing_rho, feasible_rho,
-            energy_mean, energy_sd, energy_rho):
+            energy_mean, energy_sd, energy_rho, abort_bounds=None):
     timing_mean, timing_sd, timing_z, p_complete = timing
     _, _, feasible_z, p_feasible = feasible
     joint_feasible = joint_success(feasible_z, p_feasible, feasible_rho)
@@ -59,6 +70,12 @@ def rollout(incumbent, candidates, settings, timing, feasible, timing_rho, feasi
         else:
             abort_ei = expected_improvement(incumbent, energy_mean[other], energy_sd[other])
             violation_ei = expected_improvement(incumbent, conditional_mean, conditional_sd)
+            if abort_bounds is not None:
+                bounds = abort_bounds(candidate, edges)
+                if bounds.shape != (len(abort_joint),) or not np.all(np.isfinite(bounds) & (bounds > 0.)):
+                    raise ValueError('Invalid hypothetical energy bounds')
+                abort_ei = lower_bound_ei(incumbent, bounds, energy_mean[i], energy_sd[i],
+                                          energy_mean[other], energy_sd[other], rho)
             primary[i] += ((abort_joint * abort_ei).max(axis=1).sum()
                            + WEIGHTS @ (violate_joint * violation_ei).max(axis=1) + follow_up_value)
     if not np.isfinite(primary).all() or not np.isfinite(secondary).all():
@@ -70,7 +87,7 @@ def rollout(incumbent, candidates, settings, timing, feasible, timing_rho, feasi
     return primary, secondary
 
 
-def choose(problem, history, candidates, seed, incumbent, lookahead):
+def choose(problem, history, candidates, seed, incumbent, lookahead, *, abort_bounds=None):
     heads, query, energy, energy_query = performance_model(problem, history, candidates, seed, ENERGY_SCALE_WH)
     timing = forecast(heads[TIMING], query)
     feasible = forecast(heads[FEASIBILITY], query, probit=True)
@@ -88,7 +105,7 @@ def choose(problem, history, candidates, seed, incumbent, lookahead):
         energy_rho = np.clip(posterior_cross_covariance(energy, energy_query, energy_query)
                              / energy_sd[:, None] / energy_sd, -1., 1.)
         primary, secondary = rollout(incumbent, candidates, problem.settings, timing, feasible,
-                                     timing_rho, feasible_rho, energy_mean, energy_sd, energy_rho)
+                                     timing_rho, feasible_rho, energy_mean, energy_sd, energy_rho, abort_bounds)
     order = list(zip(np.round(primary, 14), secondary, immediate))
     index = select(candidates, order)
     return index, dict(incumbent_before_Wh=incumbent, p_complete=float(timing[-1][index]),
