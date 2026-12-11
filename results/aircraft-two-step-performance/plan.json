@@ -1,0 +1,20 @@
+{
+  "base_commit": "9031e77e1fc1eafff8ad95a632f3329cb0a59d80",
+  "archive_commits": {
+    "PR149": "f3dd32eba5d97f8523b72fc850ae283171790f96",
+    "PR150": "44140fb6a8e3f03101dda564264222ce86698418"
+  },
+  "cohorts": "All 24 seeds per condition, using both 8- and 16-point starts. All 96 PR150 completed prefixes appeared in the previous diagnostic. Nested starts for a seed are dependent.",
+  "target_Wh": {"headwind": 40000, "payload": 38000},
+  "target_source": "ENERGY_TARGET_WH in run_aircraft_native_risk_lsbo.py at the base commit",
+  "queries_per_arm": 2,
+  "A": "Timing-interval completion probability, then refit on selected feedback and repeat.",
+  "B": "One-query probability of a feasible target hit: completion times conditional engineering feasibility times energy-at-target probability.",
+  "C": "Two-query probability of at least one new feasible target hit, maximizing the second query separately in each modeled feedback cell. Actual second query uses the B rule after refitting on the selected first observation.",
+  "shared_feedback": "B and C refit the same heads after actual first feedback. Log energy relative to target uses exact completed energy and trusted reserve-stop lower bounds. All arms continue for two queries regardless of initial or first-query success.",
+  "fantasy_approximation": "Factor the three fitted Gaussian heads. Integrate timing at up to eight coarsened abort cells, noisy conditional feasibility sign and energy threshold sign on completion. Abort fantasies update timing only. Fantasy integration keeps hyperparameters fixed and coarsens exact energy to its threshold sign. Actual selected feedback uses its original precision.",
+  "paired_direction": "Left minus right. Lower Wh and capped arrival times favor the left arm. Arrival codes 0=initial, 1 or 2=new query, 3=not reached. Terminal wins count feasible over infeasible, then lower energy. Wh deltas only exist when both arms are feasible.",
+  "new_aircraft_calls": 0,
+  "new_rcaide_calls": 0,
+  "max_workers": 12
+}
