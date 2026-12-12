@@ -29,7 +29,8 @@ def publish(output):
         try:
             target = tree / "results" / output.name
             target.mkdir()
-            for pattern in ("run_plan.json", "distance_47.5.json", "report.json", "summary_*.json", "progress.json",
+            for pattern in ("validation*.json", "validation_predictions.csv",
+                            "run_plan.json", "distance_47.5.json", "report.json", "summary_*.json", "progress.json",
                             "per_seed_*.csv", "paired_*.csv", "predictions_*.csv", "progress.json", "launch.*.log"):
                 for path in output.glob(pattern):
                     shutil.copy2(path, target / path.name)

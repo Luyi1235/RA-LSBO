@@ -1,3 +1,7 @@
+## Corrected Matérn length scale
+
+Use a fresh directory for the corrected trajectories. Do not resume pre-fix runs. Run the standalone numerical test with `python -B experiments/x57_response_risk_pilot/check_posterior.py`. A new launch validates the current code on the historical Formal320 inputs before scheduling any physical calls. It also checks both differentiable predictors against their fitted NumPy/SciPy posteriors on held-out designs. The original tracked validation files describe the pre-fix code only. The run-specific results are written to validation.json and validation_predictions.csv in the new run folder and included in publication. The pilot still uses 12 single-thread workers by default.
+
 # X-57 response risk pilot
 
 Run `run.py` in PyCharm with the qualified `Rcaide_vsp` interpreter. A run with no arguments resumes the active batch if it is unfinished. To explicitly resume, set `--resume --output DIRECTORY` and use the same source revision and worker cap. Recovered responses are settled before new dispatch. A charged task with no verified response is preserved and reported as a blocked trajectory. Use `publish.py DIRECTORY` to retry publishing a completed batch. The monitor refreshes once a minute and reads the active batch pointer.

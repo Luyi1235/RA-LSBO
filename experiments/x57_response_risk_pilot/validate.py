@@ -15,6 +15,8 @@ from ra_lsbo.x57_response_energy import evidence, ResponseEnergyPosterior, CAP_W
 
 
 def validate(output, workspace, problem, formal):
+    from experiments.x57_response_risk_pilot.check_posterior import check_moments, run_checks
+    parity_cases = run_checks()
     root = workspace / formal
     plan = read(root / "run_plan.json")
     if plan["initial_count"] != 32 or plan["config_sha256"] != read(output / "validation_identity.json")["config_sha256"]:
@@ -55,6 +57,9 @@ def validate(output, workspace, problem, formal):
                 variable = features.clone().requires_grad_(True)
                 log_pb = head.log_probability(variable)
                 ((cm, cv), (rm, rv)) = head.component_moments(variable)
+                xc, xr = head.component_inputs(variable)
+                check_moments(head.cruise, xc, (cm, cv))
+                check_moments(head.remaining, xr, (rm, rv))
                 torch.testing.assert_close(log_pb, torch.special.log_ndtr((1-cm-rm)/(cv+rv).sqrt()))
                 log_pb.sum().backward()
                 assert torch.isfinite(log_pb).all() and torch.isfinite(variable.grad).all()
@@ -114,7 +119,7 @@ def validate(output, workspace, problem, formal):
                                  observed_rate=mean(r["actual_energy_feasible"] for r in chosen)))
         calibration[mode] = dict(n=len(rows), brier=mean((r["predicted_energy_feasible"]-r["actual_energy_feasible"])**2
                                                        for r in rows), bins=bins)
-    result = dict(passed=True, new_rcaide_calls=0, evidence=counts, calibration=calibration,
+    result = dict(passed=True, posterior_parity_cases=parity_cases, new_rcaide_calls=0, evidence=counts, calibration=calibration,
                   checks=["energy decomposition", "masked evidence identity", "finite probability and gradient",
                           "zero complete and zero feasible", "legal candidates", "exact proposal replay",
                           "original-module regression", "durable start guard"])

@@ -277,18 +277,37 @@ def main():
             output.mkdir(parents=True, exist_ok=False)
         problem, prereg, environment, overlay = official.prepare(output, args, launcher)
         config_sha = sha256(problem.config_path)
-        if args.prepare_only:
+        # Validate this code revision on the workstation; the older tracked
+        # frozen_validation.json comes from a different acquisition kernel.
+        if not args.resume:
+            import random
+            import numpy as np
             from experiments.x57_response_risk_pilot.validate import validate
-            write(output / "validation_identity.json", dict(config_sha256=config_sha, mode="formal320_only"))
-            print(validate(output, args.workspace, problem, FORMAL), flush=True)
+            if not __debug__:
+                raise RuntimeError("Validation requires Python assertions (remove -O).")
+            write(output / "validation_identity.json", dict(config_sha256=config_sha, mode="formal320_only",
+                                                             code_sha=code))
+            print("Running zero-call response GP parity and Formal320 validation", flush=True)
+            rng, nrng = random.getstate(), np.random.get_state()
+            try:
+                with torch.random.fork_rng(devices=[]):
+                    validate(output, args.workspace, problem, FORMAL)
+            finally:
+                random.setstate(rng)
+                np.random.set_state(nrng)
+        validation = read(output / "validation.json")
+        valid_id = read(output / "validation_identity.json")
+        if (valid_id["code_sha"] != code or valid_id["config_sha256"] != config_sha
+                or not validation["passed"] or validation["new_rcaide_calls"] != 0
+                or not validation.get("posterior_parity_cases")):
+            raise ValueError("Missing matching response GP validation")
+        if args.prepare_only:
+            print(validation, flush=True)
             return 0
         if git(ROOT, "status", "--porcelain", "--untracked-files=no"):
             raise ValueError("Physical runs require committed code")
         launcher.ensure_commit(ROOT, ARCHIVE_SHA)
         initial = {seed: archive_rows(launcher, seed) for seed in SEEDS}
-        validation = read(HERE / "frozen_validation.json")
-        if not validation["passed"] or validation["new_rcaide_calls"] != 0:
-            raise ValueError("Missing passed development validation")
         identity = dict(batch_id=output.name, code_sha=code, seeds=list(SEEDS), arms=list(ARMS), baseline=BASELINE,
                         shared_archive=ARCHIVE_SHA, reused_shared=48, history_reused_for_training=0,
                         shared_hashes={str(seed): digest(rows) for seed, rows in initial.items()},
@@ -296,7 +315,7 @@ def main():
                         budget_per_arm=BUDGET, mean_switch=33, distance_nmi=47.5, target_Wh=TARGET,
                         energy_cap_Wh=official.CAP_WH, config_sha256=config_sha, frozen_environment=environment,
                         worker_overlay_sha256=overlay, contract_id=problem.contract_id,
-                        validation_sha256=sha256(HERE / "frozen_validation.json"), dataset_role="development",
+                        validation_sha256=sha256(output / "validation.json"), dataset_role="development",
                         workers=args.workers, confirmation_exclusions=official.exclusions(prereg), thread_settings={
                             key: env[key] for key in (*official.THREADS, "BLIS_NUM_THREADS")})
         plan_file = output / "run_plan.json"

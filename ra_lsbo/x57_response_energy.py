@@ -51,7 +51,7 @@ def evidence(row, mask_stop=False):
 
 class HierarchicalGP(MixedObservationGP):
     def _kernel(self, left, right):
-        return self.settings.signal_variance * hierarchical_kernel(torch.from_numpy(left), torch.from_numpy(right), .5).numpy()
+        return self.settings.signal_variance * hierarchical_kernel(torch.from_numpy(left), torch.from_numpy(right), self.settings.length_scale).numpy()
 
 
 class Component:
@@ -74,8 +74,10 @@ class Component:
 
     def kernel(self, x, y):
         if self.hierarchy:
-            return self.settings.signal_variance * hierarchical_kernel(x, y, .5)
-        radius = 5.**.5 * torch.linalg.vector_norm(x.unsqueeze(-2) - y, dim=-1)
+            return self.settings.signal_variance * hierarchical_kernel(x, y, self.settings.length_scale)
+        # Use the fit's Matérn metric for both query-to-training and EP cross terms.
+        scale = x.new_tensor(self.settings.length_scale)
+        radius = 5.**.5 * torch.linalg.vector_norm((x.unsqueeze(-2) - y) / scale, dim=-1)
         return self.settings.signal_variance * (1. + radius + radius.square()/3.) * torch.exp(-radius)
 
     def moments(self, x):
@@ -130,7 +132,7 @@ class ResponseEnergyPosterior:
         self.cruise = Component(cruise_inputs, cruise, seed, CRUISE_SETTINGS, hierarchy)
         self.remaining = Component(inputs, remaining, seed, REMAINING_SETTINGS)
 
-    def component_moments(self, features):
+    def component_inputs(self, features):
         inputs = (features - self.offset) / self.scale
         cruise_inputs = inputs
         if self.hierarchy:
@@ -139,6 +141,10 @@ class ResponseEnergyPosterior:
                 distance = (grammar.unsqueeze(-2) - self.grammar).square().sum(-1)
                 tags = self.metadata[distance.argmin(dim=-1)]
             cruise_inputs = torch.cat((inputs, tags), dim=-1)
+        return cruise_inputs, inputs
+
+    def component_moments(self, features):
+        cruise_inputs, inputs = self.component_inputs(features)
         return self.cruise.moments(cruise_inputs), self.remaining.moments(inputs)
 
     def log_probability(self, features):
