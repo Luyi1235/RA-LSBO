@@ -5,9 +5,13 @@ import json
 from pathlib import Path
 import shutil
 import subprocess
+import sys
 from tempfile import TemporaryDirectory
 
-from run import END, ROOT, calls, official, read
+if __package__ in (None, ""):
+    sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+
+from experiments.x57_cold_nested_four.run import END, ROOT, calls, official, read
 
 
 def publish(output):
@@ -25,9 +29,11 @@ def publish(output):
             target = tree / "results" / output.name
             target.mkdir()
             for pattern in ("run_plan.json", "distance_47.5.json", "report.json", "summary_*.json", "progress.json",
-                            "per_seed_*.csv", "paired_*.csv", "sign_rerank_*.csv", "launch.*.log"):
+                            "per_seed_*.csv", "paired_*.csv", "sign_rerank_*.csv", "*.launch.*.log", "launch.*.log"):
                 for path in output.glob(pattern):
                     shutil.copy2(path, target / path.name)
+            for path in output.parent.glob(f"{output.name}.launch.*.log"):
+                shutil.copy2(path, target / path.name)
             with (output / "calls.jsonl").open("rb") as stream:
                 logs = {}
                 try:

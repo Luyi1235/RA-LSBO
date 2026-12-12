@@ -420,7 +420,7 @@ def main():
             signal.signal(signum, stop)
         complete = campaign.run()
     if complete and args.publish:
-        from publish import publish
+        from experiments.x57_cold_nested_four.publish import publish
         print(f"Published {publish(output)}", flush=True)
     return 0 if complete else 1
 
