@@ -58,6 +58,8 @@ def fit_cold_constraints(native, rep, bounds):
     with torch.random.fork_rng(devices=[]):
         torch.manual_seed(native.settings.seed + len(native.observations))
         for name in names:
+            if name in getattr(getattr(native, "risk_policy", None), "priors", {}):
+                continue
             known = [o for o in native.observations if o.result.solver_success
                      and finite(o.result.constraints.get(name))]
             if len(known) < 3:

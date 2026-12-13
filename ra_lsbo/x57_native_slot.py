@@ -94,7 +94,7 @@ def configure_native_search(optimizer, *, reserve, joint_final=False, audit=Fals
         "and self.rng.random() < self.settings.exploration_probability:":
             "and not _force_weighted() and self.rng.random() < self.settings.exploration_probability:",
         "for index in np.argsort(-scores):":
-            "for index in _branch_order(self, candidates, scores, centers):",
+            "for index in _branch_order(self, candidates, scores, centers, surrogate, rep):",
         '    screening = {\'mode\': \'disabled\'}':
             '    _raw_scores(self, candidates, scores, raw_pool_count, surrogate, rep)\n'
             '    screening = {\'mode\': \'disabled\'}',
@@ -117,7 +117,13 @@ def configure_native_search(optimizer, *, reserve, joint_final=False, audit=Fals
         source = source.replace(before, after, 1)
     trace = {}
 
-    def branch_order(native, candidates, scores, centers):
+    def branch_order(native, candidates, scores, centers, surrogate, rep):
+        if getattr(native, "risk_policy", None) is not None and trace.get("weighted"):
+            def selected(s):
+                n = native.settings.local_branches
+                order = ordered_branches(candidates, s, native.space, centers, n, reserve)
+                return [native.space.branch_key(candidates[j].discrete) for j in order[:n]]
+            native.risk_policy.performance("raw", candidates, scores, surrogate, rep, selected)
         if not trace.get("weighted", False) and not audit:
             return np.argsort(-scores)
         order = ordered_branches(candidates, scores, native.space, centers, native.settings.local_branches,
@@ -130,6 +136,9 @@ def configure_native_search(optimizer, *, reserve, joint_final=False, audit=Fals
         return order
 
     def raw_scores(native, candidates, scores, raw_count, surrogate, rep):
+        if getattr(native, "risk_policy", None) is not None and trace.get("weighted"):
+            native.risk_policy.performance("final", candidates, scores, surrogate, rep)
+            native.risk_policy.audit["local_added"] = len(candidates)-raw_count
         if final_audit is not None:
             final_audit(candidates, scores, surrogate, rep)
         if not audit:
@@ -141,7 +150,24 @@ def configure_native_search(optimizer, *, reserve, joint_final=False, audit=Fals
                          for i, point in enumerate(candidates)]
         trace["parts"] = {point["candidate_id"]: value for point, value in zip(trace["pool"], parts)}
 
+    def fit_native(*args, **kwargs):
+        factory = original.__globals__["Surrogate"]
+        priors = getattr(getattr(optimizer, "risk_policy", None), "priors", {})
+        if not priors:
+            return factory(*args, **kwargs)
+        # Temporarily omit only the default independent GPs replaced in with_energy.
+        # The third positional argument remains the full list for incumbent eligibility.
+        required = args[2]
+        cheap = tuple(kwargs["analytical_constraints"])
+        if not set(priors).issubset(set(required)-set(cheap)):
+            raise ValueError("A residual prior must replace a modeled engineering factor")
+        kwargs["analytical_constraints"] = cheap + tuple(priors)
+        raw = factory(*args, **kwargs)
+        raw.required_constraints = tuple(k for k in required if k not in cheap)
+        return raw
+
     globals_with_hooks = dict(original.__globals__, _branch_order=branch_order, _raw_scores=raw_scores,
+                              Surrogate=fit_native,
                               _joint_final=lambda: joint_final and trace.get("weighted", False),
                               _force_weighted=lambda: force_weighted and trace.get("has_refinement", False))
     if screen_after is not None:

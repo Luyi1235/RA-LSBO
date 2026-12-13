@@ -141,7 +141,12 @@ def propose(native, history, arm, mixed_candidate_pool, risk_pool_size, *, fit_e
         point, native_info = native.propose(phase)
         return point, phase, {**native_info, **info, "risk_fallback": reason}
 
+    policy = getattr(native, "risk_policy", None)
+
     def with_energy(surrogate, rep):
+        if policy is not None:
+            policy.apply(native, rep, (surrogate.offset, surrogate.scale), surrogate.constraints,
+                         surrogate.fit_diagnostics)
         head = fit_energy(rep, (surrogate.offset, surrogate.scale))
         info["engineering_energy_fit"] = head.audit()
         return EnergyAcquisition(surrogate, head)
@@ -165,9 +170,11 @@ def propose(native, history, arm, mixed_candidate_pool, risk_pool_size, *, fit_e
         if not pool:
             return fallback("no_screened_cold_candidates")
         log_completion = np.zeros(len(pool))
+        cold_posterior = None
         if evidence:
             try:
-                log_completion = fit(rep).log_probabilities(pool)
+                cold_posterior = fit(rep)
+                log_completion = cold_posterior.log_probabilities(pool)
                 if not np.isfinite(log_completion).all():
                     raise FloatingPointError("Nonfinite completion probabilities")
             except RISK_ERRORS:
@@ -183,6 +190,8 @@ def propose(native, history, arm, mixed_candidate_pool, risk_pool_size, *, fit_e
                 bounds = feature_bounds(rep)
                 head = fit_energy(rep, bounds)
                 names, models = fit_cold_constraints(native, rep, bounds)
+                if policy is not None:
+                    policy.apply(native, rep, bounds, models)
                 with torch.no_grad():
                     features = rep.features(pool)
                     log_engineering = engineering_log_probability(features, head, names, models, bounds).numpy()
@@ -194,6 +203,22 @@ def propose(native, history, arm, mixed_candidate_pool, risk_pool_size, *, fit_e
                 return fallback("invalid_engineering_posterior")
             info["engineering_energy_fit"] = head.audit()
             info["modeled_engineering_constraints"] = ["usable_energy", *models]
+        if policy is not None and fit_energy:
+            if info.get("completion_fallback") == "invalid_completion_posterior":
+                raise ValueError("Cannot audit an invalid completion posterior")
+            policy.record("cold_raw", pool, scores, features, (features-bounds[0])/bounds[1],
+                          head, names, models, dict(completion=log_completion))
+            policy.expand_cold(native, pool, scores, rep, cold_posterior, head, names, models, bounds)
+            if len(pool) > len(scores):
+                log_completion = (cold_posterior.log_probabilities(pool) if cold_posterior is not None
+                                  else np.zeros(len(pool)))
+                with torch.no_grad():
+                    features = rep.features(pool)
+                    log_engineering = engineering_log_probability(features, head, names, models, bounds).numpy()
+                    energy_probabilities = head.log_probability(features).exp().numpy()
+                scores = log_completion + log_engineering
+            policy.record("cold", pool, scores, features, (features-bounds[0])/bounds[1],
+                          head, names, models, dict(completion=log_completion))
         index = max(range(len(pool)), key=lambda i: (scores[i], native.space.key(pool[i])))
         if final_audit is not None and fit_energy:
             final_audit(pool, scores, head, rep)

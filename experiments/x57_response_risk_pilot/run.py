@@ -86,6 +86,7 @@ def summarize(seed, arm, history):
 
 
 class Campaign(official.Campaign):
+    arms = ARMS
     worker_entry = HERE / "run.py"
     initial_by_arm = dict.fromkeys(ARMS, 8)
     expected_total = TOTAL
@@ -97,7 +98,7 @@ class Campaign(official.Campaign):
         self.baseline = None
         self.started = {task for task, event in self.seen_events if event == "worker_started"}
         self.best = {arm: min((row["feedback"]["objective_Wh"] for rows in initial.values()
-                              for row in rows if row["feedback"]["usable"]), default=None) for arm in ARMS}
+                              for row in rows if row["feedback"]["usable"]), default=None) for arm in self.arms}
         for row in self.rows.values():
             self.update_best(row)
         self.reused_settlements = len(self.rows)
@@ -131,11 +132,11 @@ class Campaign(official.Campaign):
 
     def checkpoints(self):
         for end in CHECKPOINTS:
-            if end not in self.exported and len(self.rows) >= len(SEEDS)*len(ARMS)*(end-8) and self.export(end):
+            if end not in self.exported and len(self.rows) >= len(SEEDS)*len(self.arms)*(end-8) and self.export(end):
                 self.exported.add(end)
 
     def export(self, end):
-        histories = {(seed, arm): self.initial[seed] + self.history(seed, arm, 9, end) for seed in SEEDS for arm in ARMS}
+        histories = {(seed, arm): self.initial[seed] + self.history(seed, arm, 9, end) for seed in SEEDS for arm in self.arms}
         if any(len(history) != end for history in histories.values()):
             return False
         if end > 8 and self.baseline is None:
@@ -231,7 +232,7 @@ class Campaign(official.Campaign):
                 traceback.print_exc()
 
         with ThreadPoolExecutor(max_workers=self.plan["workers"]) as pool:
-            futures = [pool.submit(guard, seed, arm) for seed in SEEDS for arm in ARMS]
+            futures = [pool.submit(guard, seed, arm) for seed in SEEDS for arm in self.arms]
             for future in futures:
                 future.result()
         complete = len(self.rows) == len(self.started) == TOTAL and not self.errors and self.export(END)
