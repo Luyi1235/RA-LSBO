@@ -53,6 +53,8 @@ def validate(problem, initial):
 
 
 class Campaign(pilot.Campaign):
+    initializer = staticmethod(initialize)
+    advance = staticmethod(step)
     arms = ARMS
     worker_entry = Path(__file__).resolve()
     initial_by_arm = dict.fromkeys(ARMS, 8)
@@ -66,11 +68,11 @@ class Campaign(pilot.Campaign):
             params = (self.problem.base, self.problem.config_path, seed, self.initial[seed], tmp, arm,
                       self.plan["confirmation_exclusions"], self.problem.contract_id)
             with ProcessPoolExecutor(1, mp_context=multiprocessing.get_context("spawn"),
-                                     initializer=initialize, initargs=params) as pool:
+                                     initializer=self.initializer, initargs=params) as pool:
                 previous = None
                 for i in range(9, END+1):
                     with self.slot():
-                        proposal = pool.submit(step, i, previous).result()
+                        proposal = pool.submit(self.advance, i, previous).result()
                     intent = self.output / "tasks" / f"{seed}/{arm}/{i:03d}/intent.json"
                     if intent.is_file():
                         old = read(intent)
@@ -78,7 +80,7 @@ class Campaign(pilot.Campaign):
                             raise RuntimeError(f"Resume proposal mismatch at {intent}")
                     previous = self.evaluate(seed, arm, i, proposal)
                 with self.slot():
-                    pool.submit(step, None, previous).result()
+                    pool.submit(self.advance, None, previous).result()
 
     def export(self, end):
         table, data = [], []
@@ -108,7 +110,7 @@ class Campaign(pilot.Campaign):
         return True
 
 
-def main():
+def main(campaign_type=Campaign, label="multirisk"):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--workspace", type=Path, default=DEFAULT)
     parser.add_argument("--workers", type=int, choices=range(1, 13), default=12)
@@ -118,11 +120,11 @@ def main():
     launcher = official.launcher_module()
     git = launcher.git
     code = git(ROOT, "rev-parse", "HEAD").decode().strip()
-    output = args.workspace / "runs" / ("x57-multirisk-"+code[:10])
+    output = args.workspace / "runs" / ("x57-"+label+"-"+code[:10])
     env = dict(os.environ, PYTHONIOENCODING="utf-8", PYTHONUNBUFFERED="1")
     torch.set_num_threads(1)
     torch.set_num_interop_threads(1)
-    print(f"X57 multi-risk {code} | {output} | workers={args.workers}", flush=True)
+    print(f"X57 {label} {code} | {output} | workers={args.workers}", flush=True)
     with locked(args.workspace/".x57-formal320.lock"):
         if git(ROOT, "status", "--porcelain", "--untracked-files=no"):
             raise ValueError("Use an unchanged checkout")
@@ -133,7 +135,7 @@ def main():
         problem, prereg, environment, overlay = official.prepare(output, args, launcher)
         launcher.ensure_commit(ROOT, ARCHIVE_SHA)
         initial = {seed: list(map(screened, pilot.archive_rows(launcher, seed))) for seed in SEEDS}
-        identity = dict(code_sha=code, seeds=list(SEEDS), arms=list(ARMS), shared_archive=ARCHIVE_SHA,
+        identity = dict(code_sha=code, seeds=list(SEEDS), arms=list(campaign_type.arms), shared_archive=ARCHIVE_SHA,
                         shared_hashes={str(seed): digest(rows) for seed, rows in initial.items()},
                         reused_shared=48, new_calls=TOTAL, initial_count=8, budget_setting=pilot.BUDGET,
                         checkpoints=list(CHECKPOINTS), end=END, mean_switch=33, hierarchical_cruise=True,
@@ -157,13 +159,13 @@ def main():
             print("VERIFIED_MULTIRISK_INPUTS", read(output/"validation.json"), flush=True)
             return 0
         if not (output/"report.json").exists():
-            campaign = Campaign(output, plan, problem, env, initial, launcher)
+            campaign = campaign_type(output, plan, problem, env, initial, launcher)
             for sig in (signal.SIGINT, signal.SIGBREAK):
                 signal.signal(sig, lambda *_: campaign.halt.set())
             if not campaign.run():
                 return 1
         from experiments.x57_response_risk_pilot.publish import publish
-        print("VERIFIED_MULTIRISK", TOTAL, publish(output), flush=True)
+        print("VERIFIED_"+label.upper(), TOTAL, publish(output), flush=True)
     return 0
 
 
