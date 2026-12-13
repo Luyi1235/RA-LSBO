@@ -20,6 +20,7 @@ import numpy as np
 
 SOURCE = "d6472083d4b6463e653b6a0b6723f3c5de7e91ab"
 GRIDS = (48, 40, 56)
+DEFAULT_MESHES = tuple((n, 5) for n in GRIDS)
 CONFIG = HERE / "config.json"  # Identical JSON to the Case A archived mission. No payload changes.
 
 
@@ -51,7 +52,7 @@ def measure(a, b, solution):
                 rcond1=float(rc), backward_error=float(norm(mat@x-rhs, 1)/max(scale, 1e-300)))
 
 
-def instrument(module, lift, proxy, trace):
+def instrument(module, lift, proxy, trace, meshes=DEFAULT_MESHES):
     native = lift.calculate
 
     def calculate(candidate, evaluator, diagnostics, settings, report):
@@ -60,8 +61,9 @@ def instrument(module, lift, proxy, trace):
         original = module.np
         dry = candidate.summary.cl_max_3d, candidate.summary.stall_speed
 
-        def one(span, target):
-            rec = dict(span=span, chord=5, systems=[])
+        def one(mesh, target):
+            span, chord = mesh
+            rec = dict(span=span, chord=chord, systems=[])
             trace.append(rec)
 
             def solve(a, b):
@@ -74,17 +76,18 @@ def instrument(module, lift, proxy, trace):
 
             module.np = proxy(original, linalg=proxy(original.linalg, solve=solve))
             try:
-                native(candidate, evaluator, diagnostics, dict(settings, spanwise_panels=span), target)
+                native(candidate, evaluator, diagnostics, dict(settings, spanwise_panels=span, chordwise_panels=chord), target)
                 for k in ("paired", "delta_cl", "rpm_ratio", "equivalent_stall_speed_mps",
                           "dry_stall_speed_mps", "powered_stall_constraint", "status"):
                     rec[k] = target.get(k)
             finally:
                 module.np = original
 
-        one(GRIDS[0], report)
+        require(meshes[0] == (48, 5), "First mesh must reproduce original")
+        one(meshes[0], report)
         nominal = candidate.summary.cl_max_3d, candidate.summary.stall_speed
         try:
-            for grid in GRIDS[1:]:
+            for grid in meshes[1:]:
                 candidate.summary.cl_max_3d, candidate.summary.stall_speed = dry
                 try:
                     one(grid, {})
@@ -96,7 +99,7 @@ def instrument(module, lift, proxy, trace):
     lift.calculate = calculate
 
 
-def worker(folder):
+def worker(folder, meshes=DEFAULT_MESHES):
     from experiments.x57_five_method_paper.durable import locked
     verify_base()
     require(Path.cwd().resolve() == PHYSICAL.resolve(), "Wrong physical directory")
@@ -106,7 +109,14 @@ def worker(folder):
     import run_x57_energy_stop_worker as physical
     vlm = importlib.import_module("RCAIDE.Library.Methods.Aerodynamics.Vortex_Lattice_Method.VLM")
     trace = []
-    instrument(vlm, lift, _NamespaceProxy, trace)
+    instrument(vlm, lift, _NamespaceProxy, trace, meshes)
+    mass_audit = None
+    mode = read(folder/"request.json").get("validation_load")
+    if mode is not None:
+        from experiments.x57_case_c_payload import mass
+        require(mode in ("normal", "heavy"), "Unknown mass mode")
+        mass_audit = dict(segments=[])
+        mass.install(mode, mass_audit)
     with locked(folder/"worker.lock"):
         req = folder/"request.json"
         resp = folder/"response.json"
@@ -116,20 +126,22 @@ def worker(folder):
             stream.flush()
             os.fsync(stream.fileno())
         physical.main()
-        write(folder/"trace.json", dict(finish=now(), grids=trace,
+        write(folder/"trace.json", dict(finish=now(), grids=trace, mass_audit=mass_audit,
                                        response_sha256=hashlib.sha256(resp.read_bytes()).hexdigest()))
 
 
-def run_one(out, ref):
+def run_one(out, ref, entry=ENTRY, meshes=DEFAULT_MESHES):
     from experiments.x57_five_method_paper.durable import locked
     folder = out/str(ref["i"])
     folder.mkdir(exist_ok=True)
     req = dict(config=read(CONFIG), candidate=ref["candidate"])
+    if ref.get("group") == "payload":
+        req["validation_load"] = ref["arm"]
     if not (folder/"started.json").exists():
         require(not (folder/"response.json").exists(), "Orphan response")
         write(folder/"request.json", req)
         with (folder/"worker.log").open("ab") as log:
-            subprocess.run([sys.executable, "-B", "-u", str(ENTRY), "--worker", str(folder)],
+            subprocess.run([sys.executable, "-B", "-u", str(entry), "--worker", str(folder)],
                            check=True, cwd=PHYSICAL, timeout=req["config"]["runtime"]["timeout_seconds"],
                            stdout=log, stderr=subprocess.STDOUT)
     with locked(folder/"worker.lock"):
@@ -145,15 +157,15 @@ def run_one(out, ref):
                  and abs(nominal.get("delta_cl", -999)-ref["delta"]) < 1e-5
                  and abs(nominal.get("equivalent_stall_speed_mps", -999)-ref["speed"]) < 1e-5)
         grids = [r["systems"] for r in rows]
-        valid = ([r["span"] for r in rows] == list(GRIDS)
+        valid = ([(r["span"], r["chord"]) for r in rows] == list(meshes)
                  and all(r.get("paired") and len(r["systems"]) == 2 for r in rows)
                  and all(pair[0]["matrix_sha256"] == pair[1]["matrix_sha256"] for pair in grids)
-                 and len({pair[0]["n"] for pair in grids}) == 3)
+                 and len({pair[0]["n"] for pair in grids}) == len(meshes))
         return dict(i=ref["i"], reference_match=match, grids_verified=valid, status=result.get("status"),
                     receipt=start, **audit)
 
 
-def publish(out, code):
+def publish(out, code, indices=(17, 18, 19)):
     name = out.name
     dst = "refs/heads/results/"+name
     receipt = out/"commit.json"
@@ -161,7 +173,7 @@ def publish(out, code):
         env = dict(os.environ, GIT_INDEX_FILE=str(out/("idx-"+uuid.uuid4().hex)))
         git("read-tree", code, env=env)
         with gzip.GzipFile(filename=str(out/"evidence.jsonl.gz"), mode="wb", mtime=0) as stream:
-            for i in (17, 18, 19):
+            for i in indices:
                 for key in ("request", "started", "response", "trace"):
                     data = (out/str(i)/(key+".json")).read_bytes().decode()
                     stream.write((json.dumps([i, key, data])+"\n").encode())
