@@ -89,6 +89,9 @@ def configure_native_search(optimizer, *, reserve, joint_final=False, audit=Fals
     original = type(optimizer).propose
     source = dedent(inspect.getsource(original))
     changes = {
+        "    raw_pool_count = len(candidates)":
+            "    _profile(self, candidates, candidate_keys, surrogate, rep, phase)\n"
+            "    raw_pool_count = len(candidates)",
         "if elites and self.solver_failures >= 2:":
             "if elites and self.solver_failures >= 2 and not _force_weighted():",
         "and self.rng.random() < self.settings.exploration_probability:":
@@ -116,6 +119,11 @@ def configure_native_search(optimizer, *, reserve, joint_final=False, audit=Fals
             raise ValueError("Frozen native propose layout differs from the audited hook")
         source = source.replace(before, after, 1)
     trace = {}
+
+    def profile(native, candidates, keys, surrogate, rep, phase):
+        expand = getattr(getattr(native, "risk_policy", None), "expand_profile", None)
+        if expand is not None and candidates and trace.get("weighted") and phase != "refinement":
+            expand(native, candidates, keys, surrogate, rep)
 
     def branch_order(native, candidates, scores, centers, surrogate, rep):
         if getattr(native, "risk_policy", None) is not None and trace.get("weighted"):
@@ -166,7 +174,7 @@ def configure_native_search(optimizer, *, reserve, joint_final=False, audit=Fals
         raw.required_constraints = tuple(k for k in required if k not in cheap)
         return raw
 
-    globals_with_hooks = dict(original.__globals__, _branch_order=branch_order, _raw_scores=raw_scores,
+    globals_with_hooks = dict(original.__globals__, _profile=profile, _branch_order=branch_order, _raw_scores=raw_scores,
                               Surrogate=fit_native,
                               _joint_final=lambda: joint_final and trace.get("weighted", False),
                               _force_weighted=lambda: force_weighted and trace.get("has_refinement", False))
