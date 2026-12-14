@@ -113,11 +113,11 @@ class Campaign(official.Campaign):
     def progress(self, status, recent=None):
         elapsed = monotonic()-self.clock
         completed_now = len(self.rows)-self.reused_settlements
-        eta = (TOTAL-len(self.rows))*elapsed/completed_now if completed_now > 0 else None
+        eta = (self.expected_total-len(self.rows))*elapsed/completed_now if completed_now > 0 else None
         failed = sum(row["feedback"]["outcome"] in ("infrastructure_error", "numerical_nonconvergence")
                      for row in self.rows.values())
         write(self.output / "progress.json", dict(status=status, settled=len(self.rows), started=len(self.started),
-              planned=TOTAL, active_slots=self.active, workers=self.plan["workers"], peak_slots=self.peak,
+              planned=self.expected_total, active_slots=self.active, workers=self.plan["workers"], peak_slots=self.peak,
               elapsed_seconds=round(elapsed), eta_seconds=round(eta) if eta is not None else None,
               best_Wh=self.best, failed=failed, errors=self.errors, recent=recent, updated_at_utc=utc_now()))
 
@@ -235,7 +235,7 @@ class Campaign(official.Campaign):
             futures = [pool.submit(guard, seed, arm) for seed in SEEDS for arm in self.arms]
             for future in futures:
                 future.result()
-        complete = len(self.rows) == len(self.started) == TOTAL and not self.errors and self.export(END)
+        complete = len(self.rows) == len(self.started) == self.expected_total and not self.errors and self.export(END)
         self.progress("complete" if complete else "paused" if self.halt.is_set() else "incomplete")
         return complete
 

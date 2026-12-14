@@ -137,13 +137,15 @@ def main(campaign_type=Campaign, label="multirisk"):
         initial = {seed: list(map(screened, pilot.archive_rows(launcher, seed))) for seed in SEEDS}
         identity = dict(code_sha=code, seeds=list(SEEDS), arms=list(campaign_type.arms), shared_archive=ARCHIVE_SHA,
                         shared_hashes={str(seed): digest(rows) for seed, rows in initial.items()},
-                        reused_shared=48, new_calls=TOTAL, initial_count=8, budget_setting=pilot.BUDGET,
+                        reused_shared=48, new_calls=campaign_type.expected_total, initial_count=8, budget_setting=pilot.BUDGET,
                         checkpoints=list(CHECKPOINTS), end=END, mean_switch=33, hierarchical_cruise=True,
                         cruise_distance_nmi=47.5, stall_limit_mps=LIMIT, offline_only_mps=list(RESCREEN),
                         quarantine_abs_cl=CL_MAX_ABS, quarantine_abs_delta=DELTA_MAX_ABS,
                         target_Wh=TARGET, energy_cap_Wh=official.CAP_WH, config_sha256=sha256(problem.config_path),
                         frozen_environment=environment, worker_overlay_sha256=overlay, contract_id=problem.contract_id,
                         dataset_role="development", workers=args.workers, confirmation_exclusions=official.exclusions(prereg))
+        if hasattr(campaign_type, "extend_plan"):
+            campaign_type.extend_plan(identity, launcher)
         path = output/"run_plan.json"
         if path.exists():
             plan = read(path)
@@ -165,7 +167,7 @@ def main(campaign_type=Campaign, label="multirisk"):
             if not campaign.run():
                 return 1
         from experiments.x57_response_risk_pilot.publish import publish
-        print("VERIFIED_"+label.upper(), TOTAL, publish(output), flush=True)
+        print("VERIFIED_"+label.upper(), campaign_type.expected_total, publish(output, campaign_type.expected_total), flush=True)
     return 0
 
 

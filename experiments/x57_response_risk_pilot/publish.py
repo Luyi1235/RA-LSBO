@@ -15,9 +15,9 @@ if __package__ in (None, ""):
 from experiments.x57_response_risk_pilot.run import END, ROOT, TOTAL, official, read, write
 
 
-def publish(output):
+def publish(output, expected=TOTAL):
     report = read(output / "report.json")
-    if report["checkpoint"] != END or report["status"] != "complete" or report["settled_total"] != TOTAL:
+    if report["checkpoint"] != END or report["status"] != "complete" or report["settled_total"] != expected:
         raise ValueError("Expected a complete 64-evaluation report")
     code = read(output / "run_plan.json")["code_sha"]
     launcher = official.launcher_module()
