@@ -71,7 +71,7 @@ class ObservationAdapter:
                 and source.get("solver_discharge_margin_source") == "converged_original_discharge_model"
                 and finite(source.get("solver_discharge_margin_W"))):
             metrics["solver_discharge_margin_W"] = source["solver_discharge_margin_W"]
-        return self.evaluation_class(feedback["objective_Wh"], feedback["completion"] is True,
+        return self.evaluation_class(feedback.get("optimization_loss", feedback["objective_Wh"]), feedback["completion"] is True,
                                      dict(feedback["constraints"]), raw.get("status", feedback["outcome"]),
                                      metrics)
 

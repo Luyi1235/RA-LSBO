@@ -39,7 +39,7 @@ def build(problem, rng, parents=()):
 def rank(row):
     feedback = row["feedback"]
     if feedback["usable"]:
-        return (0, feedback["objective_Wh"], row["candidate_id"])
+        return (0, feedback.get("optimization_loss", feedback["objective_Wh"]), row["candidate_id"])
     known = set(feedback.get("known_constraint_violations", ()))
     missing, violation = 0, 0.
     for name, value in feedback["constraints"].items():

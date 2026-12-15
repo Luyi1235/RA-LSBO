@@ -52,7 +52,7 @@ def record_from_row(problem, row):
     status = {True: "completed", False: "hidden_failure", None: "unknown"}[feedback["completion"]]
     if outcome == "infrastructure_error":
         status = outcome
-    objective = (OutputObservation("exact", identity, value=feedback["objective_Wh"])
+    objective = (OutputObservation("exact", identity, value=feedback.get("optimization_loss", feedback["objective_Wh"]))
                  if feedback["objective_kind"] == "exact" else
                  OutputObservation("missing", identity, reason=outcome))
     constraints = []
