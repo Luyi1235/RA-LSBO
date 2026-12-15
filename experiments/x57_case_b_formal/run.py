@@ -25,10 +25,12 @@ if __name__ == "__main__" and sys.argv[1:2] == ["--worker"]:
     raise SystemExit(0)
 
 import argparse
+from contextlib import ExitStack
 from concurrent.futures import ThreadPoolExecutor, wait, FIRST_COMPLETED
 from threading import Lock, Event
 from time import monotonic
-from ra_lsbo.x57_cold_sampling import freeze_roster
+from ra_lsbo.x57_cold_sampling import freeze_roster, coverage, LAYOUTS
+from experiments.x57_case_b_formal.model import Policy
 from ra_lsbo.x57_cold_worker import sha256
 from experiments.x57_case_b_formal.results import summarize, export, publish
 
@@ -46,9 +48,13 @@ def pin(path, value):
 def startup(out, problem, code, external, workers):
     rosters = {}
     for seed in SEEDS:
-        points, coverage = freeze_roster(problem.problem, seed)
+        roster, _ = freeze_roster(problem.problem, seed)
+        points = roster[:INITIAL]
+        audit = {layout:coverage(problem.space,[p for p in points if p.discrete["prop_layout"]==layout])
+                 for layout in LAYOUTS}
+        require(all(v["count"] == INITIAL//2 for v in audit.values()),"Unbalanced initialization")
         require(len(points)==INITIAL and len({problem.space.key(p) for p in points})==INITIAL,"Initial roster")
-        rosters[str(seed)] = dict(points=[p.to_dict() for p in points], coverage=coverage)
+        rosters[str(seed)] = dict(points=[p.to_dict() for p in points], coverage=audit)
     first = rosters[str(SEEDS[0])]["points"]
     identity = {}
     print("Zero-call check: five methods, including Direct with no feasible initial design",flush=True)
@@ -60,13 +66,16 @@ def startup(out, problem, code, external, workers):
     return dict(code=code, physical=str(problem.base), contract=problem.contract_id,
                 schema_id=problem.schema_id, config=problem.config, workers=workers, rosters=rosters,
                 optimizer_checks=identity, initial=INITIAL, total_budget=END, checkpoints=NODES,
-                expected_calls=TOTAL, seeds=SEEDS, arms=ARMS, history_reused=0, payload_bounds=BOUNDS,
+                expected_calls=TOTAL, ga_population=INITIAL, direct_budget=END, seeds=SEEDS, arms=ARMS, history_reused=0, payload_bounds=BOUNDS,
                 objective="maximize payload kg per stored kWh", loss="negative kg/kWh",
                 lsbo_files={p.name:sha256(p) for p in sorted((problem.base/"lsbo").glob("*.py"))})
 
 
 class Campaign:
-    def __init__(self, out, plan, p):
+    def __init__(self, out, plan, p, *, upload=True):
+        self.upload = upload
+        self.pending = {}
+        self.live = {}
         self.out, self.plan, self.p = out, plan, p
         self.stop, self.guard = Event(), Lock()
         self.start = monotonic()
@@ -118,25 +127,69 @@ class Campaign:
                       f"| payload {row['payload_kg']:.3f} | kg/kWh {row['kg_per_kWh']}",flush=True)
         return row
 
-    def trajectory(self,seed,arm):
+    def services(self, stack):
+        # Keep each trajectory alive across checkpoint boundaries. A single
+        # thread issues one ask/physical evaluation at a time per trajectory.
+        for arm in (DIRECT,*EXTERNAL):
+            exe = self.plan["optimizer_checks"][EXTERNAL[0] if arm in EXTERNAL else DIRECT]["executable"]
+            for seeds in ([(s,) for s in SEEDS] if arm==DIRECT else [SEEDS]):
+                name = arm+"-"+str(seeds[0]) if arm==DIRECT else arm
+                init = dict(arm=arm,schema_id=self.p.schema_id,physical=str(self.p.base),
+                            initial={str(seed):self.initial[seed] for seed in seeds})
+                step = stack.enter_context(service(ENTRY,exe,self.out/(name+".log"),init))
+                lock = Lock()
+                for seed in seeds:
+                    self.live[seed,arm] = (step,lock)
+
+    def trajectory(self,seed,arm,end):
         name = f"{seed}/{arm}"
         path = self.tasks/name
         path.mkdir(parents=True,exist_ok=True)
-        initial = self.initial[seed]
-        if all(f"{name}/{i:03d}" in self.done for i in range(INITIAL+1,END+1)):
-            return
-        init = dict(physical=str(self.p.base),schema_id=self.p.schema_id,arm=arm,seed=seed,initial=initial)
-        exe = self.plan["optimizer_checks"][EXTERNAL[0] if arm in EXTERNAL else DIRECT]["executable"]
-        history, last = list(initial), None
-        with service(ENTRY,exe,path/"optimizer.log",init) as step:
-            for pos in range(INITIAL+1, END+1):
-                require(not self.stop.is_set(),"Paused")
-                pick = step(last)
-                last = self.evaluate(seed,arm,pos,pick)
-                history.append(last)
-                if pos in NODES:
-                    base.write(path/f"checkpoint_{pos}.json",summarize(history,seed,arm))
-            step(last,False)
+        key = (seed,arm)
+        if key not in self.histories:
+            self.histories[key] = list(self.initial[seed])
+            if arm not in (DIRECT,*EXTERNAL):
+                self.local[key]=Policy(self.p,arm,seed,self.initial[seed],path)
+        history = self.histories[key]
+        for pos in range(len(history)+1,end+1):
+            require(not self.stop.is_set(),"Paused")
+            last = history[-1] if pos>INITIAL+1 else None
+            if key in self.live:
+                step,lock = self.live[key]
+                with lock:
+                    pick = step(seed,last)
+            else:
+                pick = self.local[key].ask()
+            row = self.evaluate(seed,arm,pos,pick)
+            history.append(row)
+            if key in self.local:
+                self.local[key].tell(row)
+        if end==END and key in self.live:
+            step,lock = self.live[key]
+            with lock:
+                step(seed,history[-1],False)
+        base.write(path/f"checkpoint_{end}.json",summarize(history,seed,arm))
+
+    def flush_uploads(self):
+        for end,path in list(self.pending.items()):
+            try:
+                publish(path,self.plan["code"])
+            except (OSError,base.subprocess.SubprocessError,ValueError,IndexError) as exc:
+                print(f"UPLOAD PENDING {end}: {exc}. Keeping local files for retry.",flush=True)
+            else:
+                del self.pending[end]
+        base.write(self.out/"pending_uploads.json",sorted(self.pending))
+
+    def checkpoint(self,end):
+        base.verify_base()
+        stage=self.out/(self.out.name+f"-n{end}")
+        stage.mkdir(exist_ok=True)
+        pin(stage/"plan.json",self.plan)
+        export(self.out,self.plan,self.p,end,stage)
+        print("VERIFIED_CASE_B_CHECKPOINT",end,base.read(stage/"report.json")["calls"],flush=True)
+        if self.upload:
+            self.pending[end]=stage
+            self.flush_uploads()
 
     def jobs(self, jobs):
         def run(name, fn, args):
@@ -177,11 +230,21 @@ class Campaign:
         for s in SEEDS:
             self.initial[s]=[base.read(self.tasks/str(s)/"shared"/f"{i:03d}"/"row.json")
                              for i in range(1,INITIAL+1)]
-        # Longest trajectories first. One optimizer or one physical worker per slot.
-        self.jobs([(f"{s}/{a}",self.trajectory,(s,a)) for a in ARMS for s in SEEDS])
+        self.histories,self.local = {},{}
+        with ExitStack() as stack:
+            for end in NODES:
+                complete=all(f"{s}/{a}/{i:03d}" in self.done
+                             for s in SEEDS for a in ARMS for i in range(INITIAL+1,end+1))
+                if not complete:
+                    if not self.live:
+                        self.services(stack)
+                    # Interleave policies. No optimizer is restarted at a checkpoint.
+                    self.jobs([(f"{s}/{a}",self.trajectory,(s,a,end)) for a in ARMS for s in SEEDS])
+                self.checkpoint(end)
         require(len(self.done)==TOTAL,"Wrong final budget")
-        base.verify_base()
-        export(self.out,self.plan,self.p)
+        if self.pending:
+            self.flush_uploads()
+        require(not self.pending,"Unpublished checkpoints. Re-run the same command to retry.")
 
 
 def main():
@@ -194,7 +257,7 @@ def main():
     from experiments.x57_five_method_paper.durable import locked
     code = base.git("rev-parse","HEAD")
     require(not base.git("status","--porcelain","--untracked-files=no"),"Tracked changes")
-    out = HOME/"runs"/("x57-case-b-formal320-"+code[:10])
+    out = HOME/"runs"/("x57-case-b-formal64-"+code[:10])
     out.mkdir(parents=True,exist_ok=True)
     print(f"X57 Case B | {code} | {out} | {args.workers} slots",flush=True)
     with locked(out/"coordinator.lock"):
@@ -206,10 +269,8 @@ def main():
         if args.prepare_only:
             return
         with locked(HOME/".x57-formal320.lock"):
-            Campaign(out,plan,p).run()
-        print("VERIFIED_CASE_B_FORMAL320",TOTAL,flush=True)
-        if not args.no_push:
-            publish(out,code)
+            Campaign(out,plan,p,upload=not args.no_push).run()
+        print("VERIFIED_CASE_B_FORMAL64",TOTAL,flush=True)
 
 
 if __name__=="__main__":

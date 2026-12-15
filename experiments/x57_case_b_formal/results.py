@@ -36,7 +36,7 @@ def table(path,rows):
 
 def pairs(summary):
     results=[]
-    for n in NODES:
+    for n in sorted({r["n"] for r in summary}):
         current={(r["arm"],r["seed"]):r["best_kg_per_kWh"] for r in summary if r["n"]==n}
         for arm in ARMS[1:]:
             valid=[(current[DIRECT,s],current[arm,s]) for s in SEEDS if
@@ -71,16 +71,18 @@ def verify(folder,problem,plan,seed,arm,pos):
     return row
 
 
-def export(out,plan,problem):
-    root=out/"tasks"
-    require(len(list(root.glob("*/*/*/started.json")))==TOTAL,"Unaccounted calls")
+def export(campaign,plan,problem,end,out):
+    root=campaign/"tasks"
+    total=len(SEEDS)*(INITIAL+len(ARMS)*(end-INITIAL))
+    claims=[p for p in root.glob("*/*/*/started.json") if end==END or int(p.parent.name)<=end]
+    require(len(claims)==total,"Unaccounted calls")
     events, summary, history=[],[],[]
     for seed in SEEDS:
         # Store shared calls once, then join them into each optimizer history.
         shared=[]
         for arm in ("shared",*ARMS):
             rows=list(shared)
-            numbers=range(1,INITIAL+1) if arm=="shared" else range(INITIAL+1,END+1)
+            numbers=range(1,INITIAL+1) if arm=="shared" else range(INITIAL+1,end+1)
             with gzip.GzipFile(filename=str(out/f"calls_{seed}_{arm}.jsonl.gz"),mode="wb",mtime=0) as stream:
                 for i in numbers:
                     folder=root/str(seed)/arm/f"{i:03d}"
@@ -91,8 +93,10 @@ def export(out,plan,problem):
             if arm=="shared":
                 shared=rows
                 continue
-            require(len({r["candidate_id"] for r in rows})==END,"Repeated proposal in "+arm)
+            require(len({r["candidate_id"] for r in rows})==end,"Repeated proposal in "+arm)
             for n in NODES:
+                if n>end:
+                    continue
                 summary.append(summarize(rows[:n],seed,arm))
             best=None
             for r in rows:
@@ -111,12 +115,12 @@ def export(out,plan,problem):
     for _,delta in sorted(events):
         active+=delta
         peak=max(peak,active)
-    require(active==0 and 0<peak<=plan["workers"] and len(events)==2*TOTAL,"Check physical concurrency")
+    require(active==0 and 0<peak<=plan["workers"] and len(events)==2*total,"Check physical concurrency")
     comparison=pairs(summary)
     table(out/"trajectories.csv",history)
     table(out/"checkpoints.csv",summary)
     table(out/"paired.csv",comparison)
-    base.write(out/"report.json",dict(code=plan["code"],status="complete",calls=TOTAL,
+    base.write(out/"report.json",dict(code=plan["code"],status="complete" if end==END else "checkpoint",checkpoint=end,calls=total,
                 peak_physical_workers=peak,shared_calls=len(SEEDS)*INITIAL,
                 checkpoints=summary,paired=comparison))
 

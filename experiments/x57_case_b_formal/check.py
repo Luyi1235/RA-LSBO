@@ -64,7 +64,7 @@ def smoke(problem, candidates, arms, cold=False):
                 require(state.engine.records[0].observation.objective.value==-init[0]["kg_per_kWh"],
                         "External objective mismatch")
             keys=[]
-            for pos in (33,34):
+            for pos in (INITIAL+1,INITIAL+2):
                 pick=state.ask()
                 row=fake_row(problem,pick,pos,arm,cold=cold)
                 state.tell(row)

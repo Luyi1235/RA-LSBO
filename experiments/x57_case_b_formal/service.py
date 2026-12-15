@@ -32,14 +32,20 @@ def serve():
                 identity["zero_feasible"] = smoke(p,init["probe"],(DIRECT,),cold=True)
             print(json.dumps(identity,allow_nan=False), file=output, flush=True)
             return
-        state = Policy(p, arm, init["seed"], init["initial"], Path(tmp)/"model")
+        # Independent seed state. Each Direct process owns one seed; each external
+        # method multiplexes six seeds to limit resident memory on Windows.
+        states = {}
         for line in sys.stdin:
             request = json.loads(line)
+            seed = request["seed"]
+            if seed not in states:
+                states[seed] = Policy(p,arm,seed,init["initial"][str(seed)],Path(tmp)/str(seed))
+            state = states[seed]
             if request["previous"] is not None:
                 state.tell(request["previous"])
             if not request["ask"]:
                 print("null",file=output,flush=True)
-                return
+                continue
             result = state.ask()
             print(json.dumps(result,allow_nan=False),file=output,flush=True)
 
@@ -60,8 +66,8 @@ def service(entry, exe, log, init):
                 raise RuntimeError(f"Optimizer failed, inspect {log}")
             return json.loads(line)
 
-        def step(row, ask=True):
-            send(dict(previous=row,ask=ask))
+        def step(seed, row, ask=True):
+            send(dict(seed=seed,previous=row,ask=ask))
             return receive()
 
         try:

@@ -13,8 +13,8 @@ DIRECT = "direct"
 EXTERNAL = ("logcei_screened_online", "scbo_screened_online")
 ARMS = (DIRECT, *EXTERNAL, "mixed_variable_ga", "random_search")
 SEEDS = (104729, 130363, 155921, 196613, 230003, 262147)
-INITIAL, END = 32, 320
-NODES = (32, 48, 64, 96, 128, 192, 256, 320)
+INITIAL, END = 8, 64
+NODES = (16, 32, 48, 64)
 TOTAL = len(SEEDS)*(INITIAL+len(ARMS)*(END-INITIAL))
 KEY = "payload_kg"
 BOUNDS = (payload.LEVELS["light"], payload.LEVELS["high"])
@@ -96,7 +96,8 @@ class Policy:
         self.batch, self.pending = [], []
         if arm == DIRECT:
             from experiments.x57_multirisk.adapter import MultiRisk
-            self.engine = MultiRisk(problem, seed, initial, output, arm, set())
+            self.engine = MultiRisk(problem, seed, initial, output, arm, set(), budget=END)
+            require(self.engine.optimizer.settings.budget == END, "Wrong Direct budget")
         elif arm in EXTERNAL:
             from ra_lsbo.x57_external import X57External
             self.engine = X57External(problem, arm, seed, initial, total_budget=END)
@@ -113,7 +114,7 @@ class Policy:
             a, info = self.engine.ask()
             return dict(phase=self.arm, candidate=a, proposal=info)
         if not self.pending:
-            self.pending = self.engine.propose(32 if self.arm=="mixed_variable_ga" else 1)
+            self.pending = self.engine.propose(INITIAL if self.arm=="mixed_variable_ga" else 1)
         return dict(self.pending.pop(0), phase=self.arm)
 
     def tell(self, row):
@@ -126,4 +127,5 @@ class Policy:
             self.batch.append(row)
             if not self.pending:
                 self.engine.tell_generation(self.batch)
+                self.engine.population = self.engine.population[:INITIAL]
                 self.batch = []

@@ -2,6 +2,7 @@
 from contextlib import nullcontext
 import os
 from pathlib import Path
+import subprocess
 import sys
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace as NS
@@ -21,10 +22,10 @@ class TestTransport(unittest.TestCase):
     def setUpClass(cls):
         cls.problem=Problem(FROZEN,"unused")
         points,_=freeze_roster(cls.problem.problem,SEEDS[0])
-        cls.roster=[a.to_dict() for a in points]
+        cls.roster=[a.to_dict() for a in points[:INITIAL]]
 
     def test_design_payload(self):
-        self.assertEqual(TOTAL,8832)
+        self.assertEqual(TOTAL,1728)
         self.assertEqual(len(self.roster),INITIAL)
         first=self.roster[0]
         def task(p):
@@ -45,6 +46,36 @@ class TestTransport(unittest.TestCase):
         r=results.pairs(sample)[0]
         self.assertEqual((r["wins"],r["unpaired"]),(5,1))
         self.assertAlmostEqual(r["mean_improvement_pct"],10.)
+
+    def test_four_checkpoint_refs(self):
+        counts = [len(SEEDS)*(INITIAL+len(ARMS)*(n-INITIAL)) for n in results.NODES]
+        self.assertEqual(counts,[288,768,1248,1728])
+        with TemporaryDirectory() as d, patch.object(run.base,"ROOT",Path(d)):
+            repo=Path(d)
+            subprocess.check_call(["git","init","-q",str(repo)])
+            git=run.base.git
+            git("config","user.name","Archive test")
+            git("config","user.email","test@example.org")
+            git("config","commit.gpgsign","false")
+            git("commit","--allow-empty","-m","base")
+            code=git("rev-parse","HEAD")
+            git("remote","add","origin",str(repo))
+            for n in results.NODES:
+                stage=repo/f"mock-n{n}"
+                stage.mkdir()
+                for name in ("plan.json","report.json","trajectories.csv","checkpoints.csv","paired.csv"):
+                    (stage/name).write_text(str(n))
+                for seed in SEEDS:
+                    for arm in ("shared",*ARMS):
+                        (stage/f"calls_{seed}_{arm}.jsonl.gz").write_bytes(b"mock")
+                results.publish(stage,code)
+                ref="refs/heads/results/"+stage.name
+                sha=git("rev-parse",ref)
+                self.assertEqual(git("show",f"{sha}:results/{stage.name}/report.json"),str(n))
+                self.assertEqual(git("rev-parse",sha+"^"),code)
+                results.publish(stage,code)
+                self.assertEqual(git("rev-parse",ref),sha)
+            self.assertEqual(git("rev-parse","HEAD"),code)
 
     @unittest.skipUnless(os.getenv("X57_MOCK_FULL")=="1","Set X57_MOCK_FULL=1 with both optimizer dependencies")
     def test_mock_campaign(self):
@@ -68,16 +99,21 @@ class TestTransport(unittest.TestCase):
                        response_sha256=sha256(folder/"response.json"),
                        segments=[dict(tag=t,minimum_kg=m["mission_kg"],maximum_kg=m["mission_kg"]) for t in tags])
             b.write(folder/"mass.json",audit)
-        patch_values=dict(TOTAL=total,END=34,NODES=(32,34),SEEDS=SEEDS[:1])
+        patch_values=dict(TOTAL=total,END=10,NODES=(9,10),SEEDS=SEEDS[:1])
         with TemporaryDirectory() as d, patch.multiple(run,**patch_values), patch.multiple(results,**patch_values), \
                 patch.dict(sys.modules,{"experiments.x57_five_method_paper.durable":NS(locked=lambda _:nullcontext())}), \
                 patch.object(b,"verify_base"),patch.object(b.subprocess,"run",side_effect=simulate) as launches:
             out=Path(d)
-            run.Campaign(out,plan,self.problem).run()
+            run.Campaign(out,plan,self.problem,upload=False).run()
             # A fully settled trajectory is verified without replay or redispatch.
-            run.Campaign(out,plan,self.problem).run()
+            run.Campaign(out,plan,self.problem,upload=False).run()
             self.assertEqual(launches.call_count,total)
-            self.assertEqual(b.read(out/"report.json")["calls"],total)
+            for end in (9,10):
+                folder=out/(out.name+f"-n{end}")
+                report=b.read(folder/"report.json")
+                self.assertEqual(report["calls"],INITIAL+len(ARMS)*(end-INITIAL))
+                self.assertEqual(len(report["checkpoints"]), (end-INITIAL)*len(ARMS))
+                self.assertEqual(max(r["n"] for r in report["checkpoints"]),end)
 
 
 if __name__=="__main__":

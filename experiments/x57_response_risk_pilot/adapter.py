@@ -2,17 +2,17 @@
 import numpy as np
 import torch
 
-from ra_lsbo.x57_formal_native import FormalNative
+from ra_lsbo.x57_formal_native import FormalNative, TOTAL_BUDGET
 from ra_lsbo.x57_native_slot import acquisition_parts
 from ra_lsbo.x57_response_energy import ResponseEnergyPosterior
 
 
 class ResponseNative(FormalNative):
-    def __init__(self, problem, seed, initial, output, *, mode, hierarchy=True):
+    def __init__(self, problem, seed, initial, output, *, mode, hierarchy=True, budget=TOTAL_BUDGET):
         self.mode = mode
         self.hierarchy = hierarchy
         self.energy_fallback = None
-        super().__init__(problem, "ra_lsbo_energy_interval", seed, initial, output)
+        super().__init__(problem, "ra_lsbo_energy_interval", seed, initial, output, budget=budget)
 
     def _fit_energy(self, representation, bounds):
         if self.mode != "original":

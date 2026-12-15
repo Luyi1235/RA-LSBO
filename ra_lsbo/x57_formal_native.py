@@ -1,4 +1,4 @@
-"""Resumable 320-call trajectories for the three existing LSBO policies."""
+"""Resumable limited-budget trajectories for the three existing LSBO policies."""
 
 from dataclasses import asdict
 import importlib
@@ -28,14 +28,16 @@ TORCH_LOCK = RLock()
 class FormalNative:
     """Separate paid dispatch from the native optimizer's sequential updates."""
 
-    def __init__(self, problem, arm, seed, initial, output):
+    def __init__(self, problem, arm, seed, initial, output, *, budget=TOTAL_BUDGET):
         if arm not in (*ARMS, RECOVERY_ARM) or len(initial) not in CHECKPOINTS:
             raise ValueError("Unsupported formal arm or shared initialization size")
         self.problem, self.arm, self.seed, self.output = problem, arm, seed, Path(output)
         self.initial, self.online, self.history = [], [], []
         self.distance = problem.config["mission"]["cruise_distance_nmi"]
         self.native = importlib.import_module("lsbo.optimizer")
-        self.settings = self.native.Settings(seed=seed, initial=len(initial), budget=TOTAL_BUDGET)
+        if not len(initial) < budget <= TOTAL_BUDGET:
+            raise ValueError("Invalid total evaluation budget")
+        self.settings = self.native.Settings(seed=seed, initial=len(initial), budget=budget)
         self.pending = None
         self.final_audit = None
         self.native_stop_positions = []
@@ -83,8 +85,8 @@ class FormalNative:
                                evidence, self.seed, bounds)
 
     def ask(self):
-        if self.pending is not None or len(self.history) >= TOTAL_BUDGET:
-            raise RuntimeError("Settle the pending point before asking within the 320-call budget")
+        if self.pending is not None or len(self.history) >= self.settings.budget:
+            raise RuntimeError("Settle the pending point before asking within the configured budget")
         self.problem.verify_frozen()
         with TORCH_LOCK, torch.random.fork_rng(devices=[]):
             torch.manual_seed((self.seed + len(self.online) + 1) % (1 << 63))
@@ -129,9 +131,10 @@ class FormalNative:
     def resume(cls, problem, checkpoint, output):
         if checkpoint["contract_id"] != problem.contract_id:
             raise ValueError("Resume requires the same physical contract")
-        optimizer = cls(problem, checkpoint["arm"], checkpoint["settings"]["seed"], checkpoint["initial"], output)
+        optimizer = cls(problem, checkpoint["arm"], checkpoint["settings"]["seed"], checkpoint["initial"], output,
+                        budget=checkpoint["settings"]["budget"])
         if asdict(optimizer.settings) != checkpoint["settings"]:
-            raise ValueError("Resume requires the same 320-call optimizer settings")
+            raise ValueError("Resume requires the same optimizer settings")
         for row in checkpoint["online"]:
             optimizer.ask()
             optimizer.tell(row)

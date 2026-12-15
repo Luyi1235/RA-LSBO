@@ -3,6 +3,7 @@ from pathlib import Path
 import torch
 
 from experiments.x57_response_risk_pilot.adapter import ResponseNative
+from ra_lsbo.x57_formal_native import TOTAL_BUDGET
 from ra_lsbo.x57_live import X57LiveProblem
 from ra_lsbo.x57_residual import RiskPolicy, screened
 
@@ -10,10 +11,10 @@ ARMS = ("residual", "direct")
 
 
 class MultiRisk(ResponseNative):
-    def __init__(self, problem, seed, initial, folder, arm, excluded):
+    def __init__(self, problem, seed, initial, folder, arm, excluded, *, budget=TOTAL_BUDGET):
         if arm not in ARMS:
             raise ValueError(arm)
-        super().__init__(problem, seed, list(map(screened, initial)), folder, mode="response_full", hierarchy=True)
+        super().__init__(problem, seed, list(map(screened, initial)), folder, mode="response_full", hierarchy=True, budget=budget)
         self.optimizer.risk_policy = RiskPolicy(problem.space, arm == ARMS[0], self.optimizer.settings.local_branches)
         accepted = self.optimizer.accepted
         self.optimizer.accepted = lambda c: problem.space.key(c) not in excluded and accepted(c)
