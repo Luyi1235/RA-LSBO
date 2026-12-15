@@ -66,18 +66,23 @@ def check_segment(segment, audit):
                                   maximum_kg=float(values.max())))
 
 
-def install(mode, audit):
+def install(mode, audit, *, sizing=None):
     """Install before the energy stop hook. Runs in the frozen worker's cwd."""
     from problems.x57 import propulsion_research, mission_solver
     import sys
-    allowance, extra = LOADS[mode]
+    if sizing is None:
+        allowance, extra = LOADS[mode]
+
+        def sizing(original):
+            return sizing_function(original, allowance), lambda w: ledger(w, allowance, extra)
+
     native_install = propulsion_research.install
     native_solver = mission_solver.install_mission_solver
 
     def with_mass(evaluator, nexus, diagnostics, settings):
         proc = sys.modules["Procedure"]
         native = proc._compute_wing_mass_torenbeek
-        resized = sizing_function(native, allowance)
+        resized, make_record = sizing(native)
         proc._compute_wing_mass_torenbeek = resized
         native_install(evaluator, nexus, diagnostics, settings)
         weights = nexus.procedure.weights
@@ -87,7 +92,7 @@ def install(mode, audit):
             result = weights(candidate)
             base = candidate.vehicle_configurations.base
             w = float(base.wings.main_wing.mass_properties.mass)
-            mass = ledger(w, allowance, extra)
+            mass = make_record(w)
             require(isclose(base.mass_properties.max_takeoff, mass["nominal_kg"],
                             abs_tol=1e-7, rel_tol=0), "Unexpected native mass calculation")
             audit["mass"] = mass

@@ -86,7 +86,7 @@ def tasks(problem, code):
     return result
 
 
-def worker(folder):
+def worker(folder, *, install=None):
     from experiments.x57_five_method_paper.durable import locked
     sys.path.insert(0, str(PHYSICAL.resolve()))
     with locked(folder / "worker.lock"):
@@ -98,7 +98,10 @@ def worker(folder):
                 "Incorrect evaluator")
         import run_x57_energy_stop_worker as physical
         audit = dict(request_hash=digest(request), segments=[])
-        mass.install(request["mode"], audit)
+        if install is None:
+            mass.install(request["mode"], audit)
+        else:
+            install(request, audit)
         sys.argv = [physical.__file__, str(folder / "request.json"), str(folder / "response.json")]
         # Exclusive claim before a possible first physical dispatch. Never retry a claim.
         with (folder / "started.json").open("x", encoding="utf-8") as stream:
@@ -152,7 +155,7 @@ def validate(task, raw, audit, constraints, expected):
                 prefix_segments=len(segments), mass=record, feedback=feedback)
 
 
-def evaluate(out, task, required, expected, stop):
+def evaluate(out, task, required, expected, stop, *, entry=ENTRY, validator=None):
     from experiments.x57_five_method_paper.durable import locked
     if stop.is_set():
         return
@@ -168,7 +171,7 @@ def evaluate(out, task, required, expected, stop):
             require(not (folder / "response.json").exists(), "Orphaned response")
             with (folder / "solver.log").open("ab") as log:
                 subprocess.run([sys.executable, "-B", "-u", "-X", "faulthandler",
-                                str(ENTRY), "--worker", str(folder)], cwd=PHYSICAL, check=True,
+                                str(entry), "--worker", str(folder)], cwd=PHYSICAL, check=True,
                                stdout=log, stderr=subprocess.STDOUT,
                                timeout=task["config"]["runtime"]["timeout_seconds"])
         with locked(folder / "worker.lock"):
@@ -177,7 +180,8 @@ def evaluate(out, task, required, expected, stop):
             audit = read(folder / "mass.json")
             response = (folder / "response.json").read_bytes()
             require(hashlib.sha256(response).hexdigest() == audit["response_sha256"], "Damaged result")
-            row = validate(task, json.loads(response), audit, required, expected[task["design"]])
+            validate_result = validator or validate
+            row = validate_result(task, json.loads(response), audit, required, expected[task["design"]])
             row.update(start=started["start"], finish=audit["finish"], pid=started["pid"])
             write(folder / "settled.json", row)
             return row
