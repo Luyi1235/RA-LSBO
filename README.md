@@ -1,5 +1,9 @@
 # RA-LSBO 初步推进
 
+## X-57 / RCAIDE 实验结果
+
+[查看结果总览](experiment_results/) · [Direct 消融](experiment_results/direct_ablation/) · [Direct 与其他版本](experiment_results/direct_variants/) · [历史五算法对比](experiment_results/formal320/)
+
 ## 当前双实验包（2026-10-26）
 
 数学基准和简化飞机已拆成两个独立闭环包，共用可审计的单写入执行引擎：
