@@ -40,6 +40,10 @@ def serve():
             seed = request["seed"]
             if seed not in states:
                 states[seed] = Policy(p,arm,seed,init["initial"][str(seed)],Path(tmp)/str(seed))
+                if init.get("cold_boundary"):
+                    from .cold_margin import BoundaryGP
+                    require(arm == DIRECT, "Boundary model requires Direct")
+                    states[seed].engine.optimizer.cold_margin_factory = BoundaryGP
             state = states[seed]
             if request["previous"] is not None:
                 state.tell(request["previous"])
