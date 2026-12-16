@@ -62,6 +62,12 @@ def fit_cold_constraints(native, rep, bounds):
                 continue
             known = [o for o in native.observations if o.result.solver_success
                      and finite(o.result.constraints.get(name))]
+            cold_factory = getattr(native, "cold_margin_factory", None)
+            if known and cold_factory is not None:
+                x = (rep.features([o.candidate for o in known]) - offset) / scale
+                y = torch.tensor([o.result.constraints[name] for o in known], dtype=torch.double)
+                models[name] = cold_factory(x,y), 0.
+                continue
             if len(known) < 3:
                 continue
             x = (rep.features([o.candidate for o in known]) - offset) / scale
