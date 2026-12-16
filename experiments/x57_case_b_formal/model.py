@@ -12,7 +12,7 @@ from ra_lsbo.x57_live import X57LiveProblem
 DIRECT = "direct"
 EXTERNAL = ("logcei_screened_online", "scbo_screened_online")
 ARMS = (DIRECT, *EXTERNAL, "mixed_variable_ga", "random_search")
-SEEDS = (104729, 130363, 155921, 196613, 230003, 262147)
+SEEDS = (775134, 224693, 600494, 818565, 228844, 885744)
 INITIAL, END = 8, 64
 NODES = (16, 32, 48, 64)
 TOTAL = len(SEEDS)*(INITIAL+len(ARMS)*(END-INITIAL))
@@ -97,6 +97,8 @@ class Policy:
         if arm == DIRECT:
             from experiments.x57_multirisk.adapter import MultiRisk
             self.engine = MultiRisk(problem, seed, initial, output, arm, set(), budget=END)
+            from .cold_margin import BoundaryGP
+            self.engine.optimizer.cold_margin_factory = BoundaryGP
             require(self.engine.optimizer.settings.budget == END, "Wrong Direct budget")
         elif arm in EXTERNAL:
             from ra_lsbo.x57_external import X57External

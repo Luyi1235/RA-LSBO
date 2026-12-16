@@ -15,8 +15,9 @@ from .model import ARMS, DIRECT, SEEDS, END, INITIAL, NODES, TOTAL, expected, re
 
 def summarize(rows,seed,arm):
     feasible = [r for r in rows if r["feedback"]["usable"]]
+    target = next((r["evaluation"] for r in feasible if r["kg_per_kWh"]>=1.25),None)
     best = max(feasible,key=lambda r:r["kg_per_kWh"],default={})
-    return dict(seed=seed,arm=arm,n=len(rows),feasible=len(feasible),
+    return dict(seed=seed,arm=arm,n=len(rows),feasible=len(feasible),first_target=target,
                 initial_feasible=sum(r["evaluation"]<=INITIAL for r in feasible),
                 first_feasible=feasible[0]["evaluation"] if feasible else None,
                 energy_stops=sum(r["feedback"]["outcome"]=="engineering_energy_stop" for r in rows),
@@ -42,7 +43,11 @@ def pairs(summary):
             valid=[(current[DIRECT,s],current[arm,s]) for s in SEEDS if
                    current[DIRECT,s] is not None and current[arm,s] is not None]
             differences=[a-b for a,b in valid]
+            direct_only=sum(current[DIRECT,s] is not None and current[arm,s] is None for s in SEEDS)
+            control_only=sum(current[DIRECT,s] is None and current[arm,s] is not None for s in SEEDS)
             results.append(dict(n=n,control=arm,paired=len(valid),unpaired=len(SEEDS)-len(valid),
+                                only_direct_feasible=direct_only,only_control_feasible=control_only,
+                                neither_feasible=len(SEEDS)-len(valid)-direct_only-control_only,
                                 wins=sum(x>1e-12 for x in differences),
                                 losses=sum(x< -1e-12 for x in differences),
                                 ties=sum(abs(x)<=1e-12 for x in differences),

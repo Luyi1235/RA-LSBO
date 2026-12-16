@@ -66,7 +66,8 @@ def startup(out, problem, code, external, workers):
     return dict(code=code, physical=str(problem.base), contract=problem.contract_id,
                 schema_id=problem.schema_id, config=problem.config, workers=workers, rosters=rosters,
                 optimizer_checks=identity, initial=INITIAL, total_budget=END, checkpoints=NODES,
-                expected_calls=TOTAL, ga_population=INITIAL, direct_budget=END, seeds=SEEDS, arms=ARMS, history_reused=0, payload_bounds=BOUNDS,
+                study="Case B independent v1", cold_model="BoundaryGP", target_kg_per_kWh=1.25,
+                primary_checkpoint=64, primary_control=EXTERNAL[0], expected_calls=TOTAL, ga_population=INITIAL, direct_budget=END, seeds=SEEDS, arms=ARMS, history_reused=0, payload_bounds=BOUNDS,
                 objective="maximize payload kg per stored kWh", loss="negative kg/kWh",
                 lsbo_files={p.name:sha256(p) for p in sorted((problem.base/"lsbo").glob("*.py"))})
 
@@ -257,7 +258,7 @@ def main():
     from experiments.x57_five_method_paper.durable import locked
     code = base.git("rev-parse","HEAD")
     require(not base.git("status","--porcelain","--untracked-files=no"),"Tracked changes")
-    out = HOME/"runs"/("x57-case-b-formal64-"+code[:10])
+    out = HOME/"runs"/("x57-case-b-independent64-"+code[:10])
     out.mkdir(parents=True,exist_ok=True)
     print(f"X57 Case B | {code} | {out} | {args.workers} slots",flush=True)
     with locked(out/"coordinator.lock"):
@@ -270,7 +271,7 @@ def main():
             return
         with locked(HOME/".x57-formal320.lock"):
             Campaign(out,plan,p,upload=not args.no_push).run()
-        print("VERIFIED_CASE_B_FORMAL64",TOTAL,flush=True)
+        print("VERIFIED_CASE_B_INDEPENDENT64",TOTAL,flush=True)
 
 
 if __name__=="__main__":

@@ -24,6 +24,24 @@ class TestTransport(unittest.TestCase):
         points,_=freeze_roster(cls.problem.problem,SEEDS[0])
         cls.roster=[a.to_dict() for a in points[:INITIAL]]
 
+    def test_frozen_setup(self):
+        import hashlib
+        from .cold_margin import BoundaryGP
+        from .model import Policy, DIRECT
+        from .check import fake_row
+        ids=tuple(100000+int(hashlib.sha256(f"X57-CaseB-confirm-v1/{i}".encode()).hexdigest()[:8],16)%900000 for i in range(6))
+        self.assertEqual(SEEDS,ids)
+        for seed in ids:
+            points,_=freeze_roster(self.problem.problem,seed)
+            labels=[a.discrete["prop_layout"] for a in points[:INITIAL]]
+            self.assertEqual([labels.count(layout) for layout in run.LAYOUTS],[4,4])
+        rows=[fake_row(self.problem,dict(candidate=a,phase="initial",proposal={}),i,cold=True)
+              for i,a in enumerate(self.roster,1)]
+        with TemporaryDirectory() as tmp:
+            state=Policy(self.problem,DIRECT,SEEDS[0],rows,Path(tmp)/"direct")
+            self.assertIs(state.engine.optimizer.cold_margin_factory,BoundaryGP)
+            self.assertEqual(state.ask()["proposal"]["risk_stage"],"completion")
+
     def test_design_payload(self):
         self.assertEqual(TOTAL,1728)
         self.assertEqual(len(self.roster),INITIAL)
@@ -46,6 +64,11 @@ class TestTransport(unittest.TestCase):
         r=results.pairs(sample)[0]
         self.assertEqual((r["wins"],r["unpaired"]),(5,1))
         self.assertAlmostEqual(r["mean_improvement_pct"],10.)
+        self.assertEqual(r["neither_feasible"],1)
+        for row in sample:
+            if row["arm"]=="direct" and row["seed"]==SEEDS[-1]:
+                row["best_kg_per_kWh"]=1.3
+        self.assertEqual(results.pairs(sample)[0]["only_direct_feasible"],1)
 
     def test_four_checkpoint_refs(self):
         counts = [len(SEEDS)*(INITIAL+len(ARMS)*(n-INITIAL)) for n in results.NODES]
