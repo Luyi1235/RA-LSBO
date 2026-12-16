@@ -50,15 +50,33 @@ def evidence(row, mask_stop=False):
 
 
 class HierarchicalGP(MixedObservationGP):
+    branch_only = False
+
     def _kernel(self, left, right):
-        return self.settings.signal_variance * hierarchical_kernel(torch.from_numpy(left), torch.from_numpy(right), self.settings.length_scale).numpy()
+        return self.settings.signal_variance * hierarchical_kernel(torch.from_numpy(left), torch.from_numpy(right), self.settings.length_scale,
+                                                                     self.branch_only).numpy()
+
+
+class BranchCruiseGP(HierarchicalGP):
+    branch_only = True
+
+
+class BranchRemainingGP(MixedObservationGP):
+    def _kernel(self, left, right):
+        # Last coordinate is a categorical tag used only to zero off-block terms.
+        same = left[:, -1, None] == right[None, :, -1]
+        return super()._kernel(left[:, :-1], right[:, :-1]) * same
 
 
 class Component:
-    def __init__(self, x, observations, seed, settings, hierarchy=False):
+    def __init__(self, x, observations, seed, settings, hierarchy=False, branch_only=False):
+        self.branch_only = branch_only
         self.settings = settings
         self.hierarchy = hierarchy
-        self.model = (HierarchicalGP if hierarchy else MixedObservationGP)(x.numpy(), observations, seed, settings)
+        model_type = HierarchicalGP if hierarchy else MixedObservationGP
+        if branch_only:
+            model_type = BranchCruiseGP if hierarchy else BranchRemainingGP
+        self.model = model_type(x.numpy(), observations, seed, settings)
         model = self.model
         if not model.diagnostics["converged"]:
             raise FloatingPointError("Remaining energy EP did not converge")
@@ -74,11 +92,15 @@ class Component:
 
     def kernel(self, x, y):
         if self.hierarchy:
-            return self.settings.signal_variance * hierarchical_kernel(x, y, self.settings.length_scale)
+            return self.settings.signal_variance * hierarchical_kernel(x, y, self.settings.length_scale, self.branch_only)
+        if self.branch_only:
+            same = x[..., -1, None] == y[..., -1]
+            x, y = x[..., :-1], y[..., :-1]
         # Use the fit's Matérn metric for both query-to-training and EP cross terms.
         scale = x.new_tensor(self.settings.length_scale)
         radius = 5.**.5 * torch.linalg.vector_norm((x.unsqueeze(-2) - y) / scale, dim=-1)
-        return self.settings.signal_variance * (1. + radius + radius.square()/3.) * torch.exp(-radius)
+        cov = self.settings.signal_variance * (1. + radius + radius.square()/3.) * torch.exp(-radius)
+        return cov * same if self.branch_only else cov
 
     def moments(self, x):
         mean = x.new_full(x.shape[:-1], self.settings.prior_mean)
@@ -99,11 +121,24 @@ class Component:
 
 
 class ResponseEnergyPosterior:
-    def __init__(self, rep, candidates, history, seed, bounds, *, hierarchy=True, mask_stop=False):
+    def __init__(self, rep, candidates, history, seed, bounds, *, hierarchy=True, mask_stop=False,
+                 complete_only=False, branch_only=False):
+        if branch_only and not hierarchy:
+            raise ValueError("Branch identity requires grammar tags")
+        self.branch_only = branch_only
+        self.complete_only = complete_only
         self.offset, self.scale = bounds
         self.hierarchy = hierarchy
         self.mask_stop = mask_stop
-        self.evidence = [evidence(row, mask_stop) for row in history]
+        self.evidence = []
+        for row in history:
+            if complete_only and row["feedback"]["completion"] is not True:
+                identity = f"{row['evaluation']}:{row['candidate_id']}"
+                pair = tuple(OutputObservation("missing", identity+":"+name, reason="complete_only")
+                             for name in ("cruise","remaining"))
+            else:
+                pair = evidence(row, mask_stop)
+            self.evidence.append(pair)
         self.partial_cruise = sum(obs[0].kind == "exact" and row["feedback"]["completion"] is not True
                                   for obs, row in zip(self.evidence, history))
         self.missing_reasons = {}
@@ -129,8 +164,10 @@ class ResponseEnergyPosterior:
         else:
             cruise_inputs = inputs
         cruise, remaining = zip(*self.evidence)
-        self.cruise = Component(cruise_inputs, cruise, seed, CRUISE_SETTINGS, hierarchy)
-        self.remaining = Component(inputs, remaining, seed, REMAINING_SETTINGS)
+        self.cruise = Component(cruise_inputs, cruise, seed, CRUISE_SETTINGS, hierarchy, branch_only)
+        if branch_only:
+            inputs = torch.cat((inputs, tags[:, -1:]), dim=-1)
+        self.remaining = Component(inputs, remaining, seed, REMAINING_SETTINGS, branch_only=branch_only)
 
     def component_inputs(self, features):
         inputs = (features - self.offset) / self.scale
@@ -141,6 +178,8 @@ class ResponseEnergyPosterior:
                 distance = (grammar.unsqueeze(-2) - self.grammar).square().sum(-1)
                 tags = self.metadata[distance.argmin(dim=-1)]
             cruise_inputs = torch.cat((inputs, tags), dim=-1)
+            if self.branch_only:
+                inputs = torch.cat((inputs, tags[..., -1:]), dim=-1)
         return cruise_inputs, inputs
 
     def component_moments(self, features):

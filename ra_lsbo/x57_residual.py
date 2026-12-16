@@ -207,7 +207,9 @@ class RiskPolicy:
                 value = engineering_log_probability(x, energy, names, models, bounds)
                 if completion is not None:
                     value = value + completion._log_probability(torch.cat((x, tags), dim=-1))
-                return value
+                # With zero completed missions the masked arms can have only
+                # constant priors. SLSQP still needs a differentiable zero gradient.
+                return value if value.requires_grad else value + unit.sum()*0.
 
             limits = torch.stack((torch.zeros(len(active)), torch.ones(len(active)))).double()
             new, report = fixed_branch_search(objective, limits, c, self.space, native.problem.precheck)

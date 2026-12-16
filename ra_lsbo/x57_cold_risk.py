@@ -17,24 +17,32 @@ from .x57_energy_surrogate import (
 )
 
 
-def _kernel(left, right, divisor):
+def _kernel(left, right, divisor, branch_only=False):
     delta = left.unsqueeze(-2) - right
     radius = 5.**.5 * torch.linalg.vector_norm(delta[..., :-3] / divisor, dim=-1)
     latent = (1 + radius + radius.square() / 3) * torch.exp(-radius)
     ordinal = torch.exp(-.5 * delta[..., -3].square())
     same_layout = (delta[..., -2] == 0).to(latent.dtype)
     same_branch = (delta[..., -1] == 0).to(latent.dtype)
-    return .5 * latent + .25 * (ordinal + .5 * (same_layout + same_branch))
+    covariance = .5 * latent + .25 * (ordinal + .5 * (same_layout + same_branch))
+    return covariance * same_branch if branch_only else covariance
 
 
 class X57TimingGP(MixedObservationGP):
+    branch_only = False
+
     def _kernel(self, left, right):
         return _kernel(torch.from_numpy(left), torch.from_numpy(right),
-                       torch.as_tensor(self._scales[:-3])).numpy()
+                       torch.as_tensor(self._scales[:-3]), self.branch_only).numpy()
+
+
+class BranchTimingGP(X57TimingGP):
+    branch_only = True
 
 
 class CompletionPosterior:
-    def __init__(self, rep, candidates, evidence, seed):
+    def __init__(self, rep, candidates, evidence, seed, *, branch_only=False):
+        self.branch_only = branch_only
         space = rep.space
         configurations = space.configurations()
         self.grammar_features = torch.cat((torch.tensor(np.stack([space.mask(d) for d in configurations])),
@@ -51,7 +59,8 @@ class CompletionPosterior:
         # The fixed reference head scales by these groups before using length 0.5.
         self.divisor = .5 * torch.as_tensor(group_divisors(
             2 * self.n_continuous + n_latent, self.n_continuous, .4, 1.5))
-        model = X57TimingGP(self.features(candidates).numpy(), evidence, seed=seed, settings=MixedGPSettings(
+        model_type = BranchTimingGP if branch_only else X57TimingGP
+        model = model_type(self.features(candidates).numpy(), evidence, seed=seed, settings=MixedGPSettings(
             length_scale=tuple(self.divisor.tolist() + [1., 1., 1.]), stable_tail_moments=True))
         if not model.diagnostics["converged"]:
             raise FloatingPointError("Completion EP did not converge")
@@ -75,7 +84,7 @@ class CompletionPosterior:
         return self._log_probability(torch.cat((features, metadata), dim=-1))
 
     def _log_probability(self, augmented):
-        cross = _kernel(augmented, self.interval_inputs, self.divisor)
+        cross = _kernel(augmented, self.interval_inputs, self.divisor, self.branch_only)
         projection = torch.cholesky_solve(cross.unsqueeze(-1), self.factor).squeeze(-1)
         mean = cross @ self.mean_weights
         variance = 1. - (projection * cross).sum(-1)
@@ -125,7 +134,9 @@ def propose(native, history, arm, mixed_candidate_pool, risk_pool_size, *, fit_e
     # three valid objectives. Completed designs can supply objectives even
     # when they violate an engineering constraint.
     stage = "performance" if usable_designs and exact_objectives >= 3 else "completion"
-    evidence = [(obs.candidate, value) for obs, row in zip(native.observations, history)
+    policy = getattr(native, "risk_policy", None)
+    completion_off = getattr(policy, "completion_off", False)
+    evidence = [] if completion_off else [(obs.candidate, value) for obs, row in zip(native.observations, history)
                 if (value := risk_observation(row, arm == "structured_interval")) is not None]
     info = {"risk_stage": stage, "risk_training_rows": len(evidence),
             "usable_designs": usable_designs, "exact_objectives": exact_objectives,
@@ -135,13 +146,12 @@ def propose(native, history, arm, mixed_candidate_pool, risk_pool_size, *, fit_e
 
     def fit(rep):
         candidates, values = zip(*evidence)
-        return CompletionPosterior(rep, candidates, values, native.settings.seed)
+        return CompletionPosterior(rep, candidates, values, native.settings.seed,
+                                   branch_only=getattr(policy, "branch_only", False))
 
     def fallback(reason):
         point, native_info = native.propose(phase)
         return point, phase, {**native_info, **info, "risk_fallback": reason}
-
-    policy = getattr(native, "risk_policy", None)
 
     def with_energy(surrogate, rep):
         if policy is not None:
@@ -182,6 +192,8 @@ def propose(native, history, arm, mixed_candidate_pool, risk_pool_size, *, fit_e
                     return fallback("invalid_completion_posterior")
                 log_completion = np.zeros(len(pool))
                 info["completion_fallback"] = "invalid_completion_posterior"
+        elif completion_off:
+            info["risk_mode"] = "engineering_only"
         else:
             info["completion_fallback"] = "no_supported_completion_feedback"
         scores = log_completion
@@ -231,7 +243,7 @@ def propose(native, history, arm, mixed_candidate_pool, risk_pool_size, *, fit_e
         return pool[index], phase, {**info, **selected,
                                     "candidate_count": len(pool),
                                     "candidate_list_sha256": digest([p.to_dict() for p in pool]),
-                                    "p_complete": None if "completion_fallback" in info else
+                                    "p_complete": None if completion_off or "completion_fallback" in info else
                                     float(np.exp(log_completion[index]))}
 
     state = {"risk_mode": "native_recovery_or_exploration"}
@@ -245,11 +257,11 @@ def propose(native, history, arm, mixed_candidate_pool, risk_pool_size, *, fit_e
                 surrogate = with_energy(surrogate, rep)
             except RISK_ERRORS:
                 state["engineering_fallback"] = "invalid_engineering_posterior"
-        if not evidence:
+        if not evidence and not completion_off:
             state["completion_fallback"] = "no_supported_completion_feedback"
             return surrogate
         try:
-            posterior = fit(rep)
+            posterior = policy.neutral if completion_off else fit(rep)
         except RISK_ERRORS:
             state.update(risk_mode="native_fallback", risk_fallback="invalid_completion_posterior")
             return surrogate
@@ -266,7 +278,7 @@ def propose(native, history, arm, mixed_candidate_pool, risk_pool_size, *, fit_e
                 surrogate.native = raw
                 surrogate.fit_diagnostics = {k: v for k, v in surrogate.fit_diagnostics.items()
                                              if k != "solver_discharge_domain"}
-        state["risk_mode"] = "risk_weighted_native_search"
+        state["risk_mode"] = "engineering_only" if completion_off else "risk_weighted_native_search"
         ranking = RiskWeightedRefinement(surrogate, posterior)
         return ranking
 
@@ -283,6 +295,6 @@ def propose(native, history, arm, mixed_candidate_pool, risk_pool_size, *, fit_e
                                             "ra_log_score": pair[0], "neighbor_log_score": pair[1]}
             if pair[1] > pair[0]:
                 point, native_info = neighbor, metadata
-    if posterior is not None:
+    if posterior is not None and not completion_off:
         state["p_complete"] = float(posterior.probabilities([point])[0])
     return point, phase, {**native_info, **info, **state}
