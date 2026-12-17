@@ -1,0 +1,368 @@
+"""X-57 architecture study. PyCharm default is the independent 12-flight hardware gate."""
+import os
+import sys
+from pathlib import Path
+ENTRY=Path(__file__).resolve()
+sys.path.insert(0,str(ENTRY.parents[2]))
+from experiments.x57_case_b_formal import run as core
+from experiments.x57_arch import physics, analysis
+from experiments.x57_arch.domain import Problem, LAYOUTS, ASSUMPTIONS, expected, roster, TC
+from experiments.x57_arch.policies import ARMS, EXTERNAL, validate, record, serve
+from experiments.x57_case_b_formal.results import table
+from experiments.x57_case_b_formal.model import SEEDS, INITIAL, NODES, END, require
+from experiments.x57_case_b_formal.service import service
+from ra_lsbo.x57_cold_worker import sha256
+from ra_lsbo.budget import digest
+from contextlib import ExitStack
+from time import monotonic
+from experiments.x57_case_b_formal.model import EXTERNAL as GP_METHODS
+import argparse
+import gzip
+import json
+import uuid
+
+base=core.base
+if __name__=="__main__" and sys.argv[1:2]==["--worker"]:
+    base.worker(Path(sys.argv[2]),install=physics.install)
+    raise SystemExit(0)
+if __name__=="__main__" and sys.argv[1:2]==["--service"]:
+    serve()
+    raise SystemExit(0)
+
+
+def probes(p):
+    """Common geometry at three area levels plus a fourth, matched winglet-on configuration."""
+    points=[]
+    for j,area in enumerate((12.0,10.25,14.0,12.0)):
+        for family in LAYOUTS:
+            d=dict(prop_layout=family,propeller_count=6,lift_count=8,
+                   wing_airfoil="NACA_65_215",
+                   has_winglet="yes" if j==3 else "no")
+            c=dict(wing_area=area,aspect_ratio=10.,quarter_chord_sweep=1.8,prop_span_spacing=.75,
+                   root_twist=3.,tip_twist=-1.,dihedral=2.,lift_diameter=.52,lift_spread=.97)
+            point=p.space.canonical(p.candidate_class(c,d)).to_dict()
+            require(max(p.precheck(point).values())<=0,"Probe does not fit")
+            points.append(point)
+    return points
+
+
+def plan_for(p,code,stage,workers):
+    arms=ARMS if stage=="ablation" else EXTERNAL if stage=="external" else ()
+    plan=dict(case=p.case,stage=stage,code=code,schema_id=p.schema_id,contract=p.contract_id,
+              config=p.config,assumptions=ASSUMPTIONS,section_tc=TC,workers=workers,
+              physical=str(p.base),variables=[v.__dict__ for v in p.space.variables],
+              units="kg/kWh" if p.case=="B" else "Wh",direction="max" if p.case=="B" else "min",
+              seeds=SEEDS,arms=arms,initial=INITIAL,total_budget=END,checkpoints=NODES,
+              expected_calls=len(SEEDS)*((INITIAL if stage=="ablation" else 0)+len(arms)*(END-INITIAL)),
+              lsbo={f.name:sha256(f) for f in sorted((p.base/"lsbo").glob("*.py"))})
+    if stage=="qualify":
+        plan.update(seeds=[0],initial=0,total_budget=12,expected_calls=12,checkpoints=[12],
+                    rosters={"0":dict(points=probes(p))})
+    else:
+        plan.update(rosters={str(s):dict(points=roster(p,s,i)) for i,s in enumerate(SEEDS)})
+    for s,data in plan["rosters"].items():
+        keys=[p.request(dict(candidate=c),code,int(s),"shared",i)["candidate_id"]
+              for i,c in enumerate(data["points"],1)]
+        require(len(keys)==len(set(keys)),"Repeated design in roster")
+    return plan
+
+
+def publish(folder,plan,files):
+    git=base.git
+    sums=folder/"SHA256SUMS.txt"
+    sums.write_bytes("".join(f"{sha256(f)}  {f.name}\n" for f in files).encode())
+    env=dict(os.environ,GIT_INDEX_FILE=str(folder/("index-"+uuid.uuid4().hex)))
+    git("read-tree",plan["code"],env=env)
+    for f in files+[sums]:
+        require(f.stat().st_size<95*1024**2,"Split large result before uploading")
+        blob=git("hash-object","-w","--stdin",data=f.read_bytes())
+        git("update-index","--add","--cacheinfo","100644",blob,f"results/{folder.name}/{f.name}",env=env)
+    tree=git("write-tree",env=env)
+    receipt=folder/"commit.json"
+    if not receipt.exists():
+        sha=git("commit-tree",tree,"-p",plan["code"],"-m","Archive "+folder.name)
+        base.write(receipt,dict(tree=tree,sha=sha))
+    saved=base.read(receipt)
+    require(saved["tree"]==tree,"Committed evidence differs")
+    ref="refs/heads/results/"+folder.name
+    remote=git("ls-remote","origin",ref)
+    if not remote:
+        git("push","origin",saved["sha"]+":"+ref)
+    require(git("ls-remote","origin",ref).split()[0]==saved["sha"],"Archive ref mismatch")
+    print("PUBLISHED",ref,saved["sha"],flush=True)
+
+
+def verified(root,p,plan,s,arm,i):
+    f=root/"tasks"/str(s)/arm/f"{i:03d}"
+    pick=base.read(f/"selection.json")
+    task=p.request(pick,plan["code"],s,arm,i)
+    require(base.read(f/"request.json")==task,"Unexpected request")
+    audit,start,raw=[base.read(f/(name+".json")) for name in ("mass","started","response")]
+    require(audit["response_sha256"]==sha256(f/"response.json") and start["request_hash"]==digest(task),
+            "Unverified task identity")
+    r=validate(task,raw,audit,p.required_constraints,expected(p.base,task)[task["design"]])
+    r.update(start=start["start"],finish=audit["finish"],pid=start["pid"])
+    row=record(task,pick,r,raw,f)
+    row["response_sha256"]=audit["response_sha256"]
+    require(row==base.read(f/"row.json") and r==base.read(f/"settled.json"),"Changed row")
+    if arm=="shared":
+        require(plan["rosters"][str(s)]["points"][i-1]==row["candidate"],"Roster mismatch")
+    return row
+
+
+class Campaign(core.Campaign):
+    def __init__(self,out,plan,p,exe,upload):
+        super().__init__(out,plan,p,upload=upload)
+        self.exe=exe
+        self.total=plan["expected_calls"]
+        self.stage=plan["stage"]
+        self.comparison=out.parent/out.name.replace("-external-","-ablation-")
+        self.arms=tuple(plan["arms"])
+        self.local={}
+        self.histories={}
+
+    def progress(self):
+        with self.guard:
+            n=len(self.done)
+            elapsed=monotonic()-self.start
+            eta=(self.total-n)*elapsed/(n-self.before)/3600 if n>self.before else None
+            base.write(self.out/"progress.json",dict(settled=n,expected=self.total,active=sorted(self.active),
+                                                     elapsed_s=elapsed,eta_h=eta))
+            print(f"{n}/{self.total} ({100*n/self.total:.1f}%) | active {len(self.active)}/{self.plan['workers']} "
+                  f"| ETA {round(eta,2) if eta is not None else '-'} h | {', '.join(sorted(self.active))}",flush=True)
+
+    def evaluate(self,s,arm,i,pick):
+        require(not self.stop.is_set(),"Paused")
+        task=self.p.request(pick,self.plan["code"],s,arm,i)
+        parent=self.tasks/str(s)/arm
+        folder=parent/task["task"]
+        folder.mkdir(parents=True,exist_ok=True)
+        path=folder/"selection.json"
+        if path.exists():
+            saved=base.read(path)
+            require(saved["candidate"]==pick["candidate"] and saved["phase"]==pick["phase"],
+                    "Resume proposal mismatch "+task["key"])
+            pick=saved
+        else:
+            base.write(path,pick)
+        receipt=base.evaluate(parent,task,self.p.required_constraints,expected(self.p.base,task),
+                              self.stop,entry=ENTRY,validator=validate)
+        row=record(task,pick,receipt,base.read(folder/"response.json"),folder)
+        row["response_sha256"]=sha256(folder/"response.json")
+        core.pin(folder/"row.json",row)
+        with self.guard:
+            self.done.add(task["key"])
+            print(len(self.done),"/",self.total,task["key"],receipt["layout"],receipt["outcome"],
+                  "stored Wh",receipt["stored_Wh"],"kg/kWh",row["kg_per_kWh"],flush=True)
+        return row
+
+    def init_point(self,s,i):
+        point=self.plan["rosters"][str(s)]["points"][i-1]
+        return self.evaluate(s,"shared",i,dict(candidate=point,proposal={},phase="initial"))
+
+    def save(self,n,report,rows,files):
+        folder=self.out/(self.out.name+"-n"+str(n))
+        folder.mkdir(exist_ok=True)
+        events=sorted((r[k],d) for r in rows for k,d in (("started_at_utc",1),("finished_at_utc",-1)))
+        peak=active=0
+        for _,step in events:
+            active+=step
+            peak=max(peak,active)
+        require(0<peak<=self.plan["workers"] and active==0 and len({r["call_id"] for r in rows})==len(rows),
+                "Accounting mismatch")
+        report.update(code=self.plan["code"],new_calls=len(rows),peak=peak,case=self.p.case,stage=self.stage)
+        for k,v in (("plan",self.plan),("report",report)):
+            core.pin(folder/(k+".json"),v)
+        with gzip.GzipFile(filename=str(folder/"calls.jsonl.gz"),mode="wb",mtime=0) as out:
+            for row in rows:
+                out.write((json.dumps(row,sort_keys=True,allow_nan=False)+"\n").encode())
+        paths=[folder/f for f in ("plan.json","report.json","calls.jsonl.gz")]
+        for name,content in files.items():
+            f=folder/name
+            if isinstance(content,str):
+                f.write_bytes(content.encode())
+            elif content:
+                table(f,content)
+            else:
+                f.write_bytes(b"")
+            paths.append(f)
+        print("VERIFIED_X57_ARCH",self.stage,n,len(rows),flush=True)
+        if self.upload:
+            self.pending[n]=(folder,paths)
+            self.flush_uploads()
+
+    def flush_uploads(self):
+        for n,(folder,files) in list(self.pending.items()):
+            try:
+                publish(folder,self.plan,files)
+            except (OSError,base.subprocess.SubprocessError,IndexError) as exc:
+                print("UPLOAD PENDING",n,exc,flush=True)
+            else:
+                del self.pending[n]
+
+    def qualify(self):
+        self.jobs([(f"probe/{i}",self.init_point,(0,i)) for i in range(1,13)])
+        rows=[verified(self.out,self.p,self.plan,0,"shared",i) for i in range(1,13)]
+        info=[]
+        for r in rows:
+            d=r["candidate"]["discrete"]
+            f=r["feedback"]
+            info.append(dict(i=r["evaluation"],layout=d["prop_layout"],winglet=d["has_winglet"],
+                             wing_area=r["candidate"]["continuous"]["wing_area"],outcome=f["outcome"],
+                             usable=f["usable"],kg_per_kWh=r["kg_per_kWh"],
+                             stored_Wh=f["objective_Wh"],stall_g=f["constraints"]["stall_speed"],
+                             mass_kg=r["mass"]["mission_kg"],payload_kg=r["payload_kg"],
+                             delta_prop_kg=r["mass"]["propulsion_delta_kg"],
+                             active_segments=sum(q["command"]>0 for q in r["hardware"]["phases"])))
+        # Test hardware observability, never the ranking or the sign of any algorithm comparison.
+        gate={k:any(r["feedback"]["completion"] and not r["feedback"].get("stall_quarantine")
+                    for r in rows if r["candidate"]["discrete"]["prop_layout"]==k) for k in LAYOUTS}
+        profiles=analysis.area_profiles(info,self.p.case)
+        self.save(12,dict(complete_by_layout=gate,qualified=all(gate.values()),probes=info,
+                          area_slices=profiles),rows,{"probes.csv":info,"area_slices.csv":profiles})
+        print("Completed and resolved by family",gate,flush=True)
+        require(all(gate.values()),"See report. At least one architecture needs physical review before optimization.")
+
+    def trajectory(self,seed,arm,end):
+        key=(seed,arm)
+        history=self.histories.setdefault(key,list(self.initial[seed]))
+        if key not in self.live:
+            # Start optimizers only as their trajectories enter the bounded job pool.
+            msg=dict(self.options(seed,arm),initial=self.initial[seed])
+            exe=self.exe if arm in GP_METHODS else sys.executable
+            child=ExitStack()
+            with self.guard:
+                self.stack.enter_context(child)
+            self.live[key]=child.enter_context(service(ENTRY,exe,self.out/f"{seed}-{arm}.log",msg))
+        step=self.live[key]
+        for i in range(len(history)+1,end+1):
+            require(not self.stop.is_set(),"Campaign paused")
+            pick=step(seed,history[-1] if i>INITIAL+1 else None)
+            row=self.evaluate(seed,arm,i,pick)
+            history.append(row)
+        if end==END:
+            step(seed,history[-1],False)
+
+    def options(self,s,a):
+        return dict(arm=a,seed=s,schema_id=self.p.schema_id,case=self.p.case,physical=str(self.p.base))
+
+    def check(self,a):
+        s=SEEDS[0]
+        msg=dict(self.options(s,a),probe=self.plan["rosters"][str(s)]["points"])
+        with service(ENTRY,self.exe if a in GP_METHODS else sys.executable,self.out/f"check-{a}.log",msg) as run:
+            core.pin(self.out/("check-"+a+".json"),run())
+
+    def export(self,n):
+        rows=[]
+        stats=[]
+        dist=[]
+        branches=[]
+        traces=[]
+        files={}
+        for s in SEEDS:
+            shared=[verified(self.comparison,self.p,self.plan,s,"shared",i) for i in range(1,9)]
+            if self.stage=="ablation":
+                rows+=shared
+            for a in (self.arms if self.stage=="ablation" else ("direct",*self.arms)):
+                owner=self.comparison if a=="direct" else self.out
+                paid=[verified(owner,self.p,self.plan,s,a,i) for i in range(9,n+1)]
+                if a in self.arms:
+                    rows+=paid
+                history=shared+paid
+                require(len({r["candidate_id"] for r in history})==n,"Duplicate design in trajectory")
+                for k in NODES:
+                    if k<=n:
+                        report,fields=analysis.summary(self.p,history[:k],s,a)
+                        stats.append(report)
+                        dist.extend(fields)
+                branches.extend(analysis.branch_summary(self.p,history))
+                for j,r in enumerate(history):
+                    top=analysis.best(history[:j+1])
+                    traces.append(dict(seed=s,arm=a,evaluation=j+1,layout=r["candidate"]["discrete"]["prop_layout"],
+                                       outcome=r["feedback"]["outcome"],best=abs(top["score"]) if top else None,
+                                       value=abs(r["score"]) if r["score"] is not None else None))
+                if a=="direct":
+                    left=analysis.best(shared)
+                    right=analysis.best(history)
+                    files[f"seed-{s}.svg"]=analysis.drawing(self.p,[
+                        (("Initial best feasible",left["candidate"]) if left else
+                         ("Reference geometry (not evaluated)",self.p.space.default().to_dict())),
+                        (f"Direct best feasible at {n}",right and right["candidate"])])
+        require(len(rows)==len(SEEDS)*((8 if self.stage=="ablation" else 0)+len(self.arms)*(n-8)),
+                "Wrong worker count")
+        paired=analysis.pairs(stats,self.p.case)
+        files.update({"checkpoints.csv":stats,"paired.csv":paired,"boundary.csv":dist,
+                      "branches.csv":branches,"trajectories.csv":traces})
+        self.save(n,dict(checkpoint=n,summary=stats,paired=paired,
+                         direct_source=self.comparison.name,unit=self.plan["units"]),rows,files)
+
+    def run(self,stop):
+        if self.stage!="qualify":
+            target=len(SEEDS)*((INITIAL if self.stage=="ablation" else 0)+len(self.arms)*(stop-INITIAL))
+            self.total=max(target,self.before)
+            print("Stage target",target,"through",stop,"of",END,flush=True)
+        from experiments.x57_five_method_paper.durable import locked
+        for claim in self.tasks.glob("*/*/*/started.json"):
+            with locked(claim.parent/"worker.lock"):
+                require(all((claim.parent/n).exists() for n in ("mass.json","response.json")),
+                        "Inspect interrupted worker, do not redispatch "+str(claim))
+        if self.stage=="qualify":
+            self.qualify()
+        else:
+            self.jobs([(f"smoke/{a}",self.check,(a,)) for a in self.arms])
+            if self.stage=="ablation":
+                self.jobs([(f"{s}/shared/{i}",self.init_point,(s,i)) for i in range(1,9) for s in SEEDS])
+            for s in SEEDS:
+                self.initial[s]=[verified(self.comparison,self.p,self.plan,s,"shared",i) for i in range(1,9)]
+            with ExitStack() as stack:
+                self.stack=stack
+                for n in NODES:
+                    if n>stop:
+                        break
+                    if not all(f"{s}/{a}/{i:03d}" in self.done for s in SEEDS for a in self.arms for i in range(9,n+1)):
+                        self.jobs([(f"{s}/{a}",self.trajectory,(s,a,n)) for a in self.arms for s in SEEDS])
+                    self.export(n)
+        if self.pending:
+            self.flush_uploads()
+        require(not self.pending,"Unpublished results. Run the same command to retry.")
+
+
+def main():
+    parser=argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--workers",type=int,choices=range(1,13),default=12)
+    parser.add_argument("--case",choices=("A","B"),default="B")
+    parser.add_argument("--stage",choices=("qualify","ablation","external"),default="qualify")
+    parser.add_argument("--until",type=int,choices=NODES,default=64)
+    parser.add_argument("--prepare-only",action="store_true")
+    parser.add_argument("--no-push",action="store_true")
+    parser.add_argument("--external-python",type=Path,default=core.EXE)
+    args=parser.parse_args()
+    from experiments.x57_five_method_paper.durable import locked
+    code=base.git("rev-parse","HEAD")
+    require(not base.git("status","--porcelain","--untracked-files=no"),"Tracked changes")
+    base.verify_base()
+    out=core.HOME/"runs"/f"x57-arch-{args.case.lower()}-{args.stage}-{code[:10]}"
+    out.mkdir(parents=True,exist_ok=True)
+    print("X57",args.case,args.stage,code,out,flush=True)
+    with locked(out/"coordinator.lock"):
+        p=Problem(base.PHYSICAL,out/"unused",args.case)
+        plan=plan_for(p,code,args.stage,args.workers)
+        core.pin(out/"plan.json",plan)
+        print("VERIFIED_X57_ARCH_PLAN",plan["expected_calls"],flush=True)
+        if args.prepare_only:
+            return
+        if args.stage!="qualify":
+            name=out.name.replace("-"+args.stage+"-","-qualify-")
+            gate=base.read(out.parent/name/(name+"-n12")/"report.json")
+            require(gate["code"]==code and gate["qualified"],"Physical qualification missing")
+        if args.stage=="external":
+            name=out.name.replace("-external-","-ablation-")
+            finished=base.read(out.parent/name/(name+"-n64")/"report.json")
+            require(finished["code"]==code and finished["checkpoint"]==64,"Finish ablations first")
+        campaign=Campaign(out,plan,p,args.external_python,not args.no_push)
+        with locked(core.HOME/".x57-formal320.lock"):
+            campaign.run(args.until)
+
+
+if __name__=="__main__":
+    main()

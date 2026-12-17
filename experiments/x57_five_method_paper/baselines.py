@@ -19,7 +19,7 @@ def build(problem, rng, parents=()):
         if not space.active(var, discrete):
             discrete[var.name] = var.default
             continue
-        levels = LAYOUTS if var.name == LAYOUT else var.values
+        levels = var.values
         inherited = [p.discrete[var.name] for p in parents if space.active(var, p.discrete)]
         choices = inherited if inherited and rng.random() >= GA["discrete_mutation"] else levels
         discrete[var.name] = choices[int(rng.integers(len(choices)))]

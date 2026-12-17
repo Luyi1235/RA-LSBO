@@ -154,10 +154,9 @@ class ResponseEnergyPosterior:
             self.n_continuous = len(space.continuous)
             self.grammar = torch.cat((torch.as_tensor(np.stack([space.mask(d) for d in configurations])),
                                       torch.stack([rep.latent(d) for d in configurations])), dim=-1)
-            from .x57_cold_sampling import LAYOUT, LAYOUTS
+            from .x57_cold_sampling import risk_coordinates
             indices = {space.branch_key(d): i for i, d in enumerate(configurations)}
-            self.metadata = torch.tensor([(d["propeller_count"]/4 if d[LAYOUT] == LAYOUTS[1] else 0.,
-                                           LAYOUTS.index(d[LAYOUT]), i) for i, d in enumerate(configurations)],
+            self.metadata = torch.tensor([risk_coordinates(d, i) for i, d in enumerate(configurations)],
                                          dtype=torch.double)
             tags = self.metadata[[indices[space.branch_key(c.discrete)] for c in candidates]]
             cruise_inputs = torch.cat((inputs, tags), dim=-1)

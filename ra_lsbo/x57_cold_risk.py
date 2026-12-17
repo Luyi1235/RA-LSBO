@@ -11,7 +11,7 @@ from .partial_refinement.posterior import group_divisors
 from .risk_core.completion_refinement import RiskWeightedRefinement
 from .risk_core.mixed_gp import MixedGPSettings, MixedObservationGP
 from .x57_cold_feedback import risk_observation
-from .x57_cold_sampling import LAYOUT, LAYOUTS
+from .x57_cold_sampling import risk_coordinates
 from .x57_energy_surrogate import (
     EnergyAcquisition, engineering_log_probability, feature_bounds, fit_cold_constraints,
 )
@@ -49,8 +49,7 @@ class CompletionPosterior:
                                            torch.stack([rep.latent(d) for d in configurations])), dim=-1)
         self.indices = {space.branch_key(d): i for i, d in enumerate(configurations)}
         self.metadata = torch.tensor([
-            (d["propeller_count"] / 4 if d[LAYOUT] == LAYOUTS[1] else 0.,
-             LAYOUTS.index(d[LAYOUT]), i)
+            risk_coordinates(d, i)
             for i, d in enumerate(configurations)
         ], dtype=torch.double)
         self.rep = rep

@@ -136,3 +136,12 @@ def freeze_roster(problem, seed, *, max_designs=64, exclude_keys=()):
     if any(len(points) != PER_LAYOUT for points in by_layout.values()):
         raise RosterShortfall(audit)
     return list(chain.from_iterable(zip(*(by_layout[layout] for layout in LAYOUTS)))), audit
+
+
+def risk_coordinates(d, branch):
+    """Keep legacy coordinates. Ordinal coordinate = leading-edge rotor count / 4."""
+    layout = d[LAYOUT]
+    if layout == "tip_plus_lift":
+        return d["lift_count"] / 4., len(LAYOUTS), branch
+    return (d["propeller_count"] / 4. if layout == LAYOUTS[1] else 0.,
+            LAYOUTS.index(layout), branch)

@@ -1,0 +1,202 @@
+"""No physical calls. Exercise geometry, accounting, selection and failure cases."""
+from types import SimpleNamespace as NS
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from unittest import TestCase
+from unittest.mock import patch
+import ast
+import gzip
+import json
+import math
+import xml.etree.ElementTree as ET
+import numpy as np
+
+from experiments.x57_case_c_payload.prepare import FROZEN
+from . import analysis,physics,domain
+from .run import Problem,Campaign,SEEDS,plan_for,probes,base
+from .policies import fixture
+from ra_lsbo.x57_cold_sampling import risk_coordinates
+from ra_lsbo.budget import digest
+from ra_lsbo.x57_cold_worker import sha256
+
+
+class Study(TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.p=Problem(FROZEN,"unused")
+        cls.a=Problem(FROZEN,"unused","A")
+        cls.pts=probes(cls.p)
+
+    def test_syntax39(self):
+        for p in Path(__file__).parent.glob("*.py"):
+            ast.parse(p.read_bytes(),feature_version=(3,9))
+
+    def test_balance(self):
+        from collections import Counter
+        plan=plan_for(self.p,"code","ablation",12)
+        self.assertEqual(plan["expected_calls"],1392)
+        counter=Counter()
+        for info in plan["rosters"].values():
+            counts=Counter(c["discrete"]["prop_layout"] for c in info["points"])
+            self.assertEqual(sorted(counts.values()),[2,3,3])
+            counter.update(counts)
+        self.assertEqual(list(counter.values()),[16]*3)
+        self.assertEqual(plan_for(self.p,"code","external",12)["expected_calls"],1344)
+
+    def test_unique(self):
+        self.assertEqual(len(self.p.space.configurations()),520)
+        self.assertEqual(len(self.p.space.continuous),20)
+        self.assertNotEqual(self.a.schema_id,self.p.schema_id)
+        self.assertNotIn("payload_kg",self.a.space.default().continuous)
+
+    def test_foil(self):
+        for name,t in domain.TC.items():
+            f=FROZEN/"problems/x57/model/Airfoils"/(name.replace("Clark_Y","Clark_y")+".txt")
+            lines=f.read_text().splitlines()
+            n=int(float(lines[1].split()[0]))
+            a=np.array([list(map(float,l.split())) for l in lines[2:] if l.strip()])
+            self.assertAlmostEqual(max(a[:n,1]-np.interp(a[:n,0],a[n:,0],a[n:,1])),t,delta=.0003)
+
+    def test_branch(self):
+        for i,d in enumerate(self.p.space.configurations()):
+            ordinal,family,branch=risk_coordinates(d,i)
+            self.assertEqual(domain.LAYOUTS[family],d["prop_layout"])
+            self.assertEqual(branch,i)
+            self.assertEqual(ordinal,[0,d["propeller_count"]/4,d["lift_count"]/4][family])
+
+    def test_area_and_winglet(self):
+        for j,point in enumerate(self.pts):
+            wing=NS(segments=[NS(tag=k,sweeps=NS()) for k in ("inboard","outboard","winglet","tip")],
+                    chords=NS(),thickness_to_chord=.15)
+            task=self.p.request(dict(candidate=point),"code",0,"shared",j+1)
+            physics.wing_sections(wing,task)
+            sections=physics.check_wing(wing,task)
+            self.assertAlmostEqual(sections[-2]["dihedral_deg"],70. if j>=9 else 2.)
+            c=point["continuous"]
+            s=sum((v["eta"]-u["eta"])*(v["chord_m"]+u["chord_m"])/2
+                  for u,v in zip(sections,sections[1:]))*math.sqrt(c["aspect_ratio"]*c["wing_area"])
+            self.assertAlmostEqual(c["wing_area"],s)
+            wing.segments[1].twist+=.1
+            with self.assertRaises(ValueError):
+                physics.check_wing(wing,task)
+
+    def test_interference(self):
+        from copy import deepcopy
+        point=deepcopy(self.pts[2])
+        point["discrete"]["lift_count"]=12
+        point["continuous"].update(lift_diameter=.69,lift_spread=.70)
+        self.assertGreater(self.p.precheck(point)["prop_disk_clearance"],0.)
+        with self.assertRaises(ValueError):
+            self.p.request(dict(candidate=point),"code",0,"shared",1)
+
+    def test_geometry_only(self):
+        from copy import deepcopy
+        x=deepcopy(self.pts[0])
+        x["continuous"]["payload_kg"]=61.5
+        edge=analysis.edges(self.p,x)
+        self.assertTrue(next(v for v in edge if v["variable"]=="payload_kg")["exact"])
+        self.assertNotIn("lift_diameter",[v["variable"] for v in edge])
+        self.assertNotIn("winglet_cant_angle",[v["variable"] for v in edge])
+        ET.fromstring(analysis.drawing(self.p,[("initial",None),("best",self.pts[2])]))
+
+    def test_mass(self):
+        s=self.p.config["geometry"]
+        self.assertAlmostEqual(domain.installed(self.p.space.default().to_dict(),s)["delta_kg"],0)
+        w=[]
+        for point in (self.pts[0],self.pts[2]):
+            req=self.p.request(dict(candidate=point),"code",0,"shared",1)
+            w.append(domain.expected(FROZEN,req)[req["design"]][req["mode"]])
+        self.assertGreater(w[1]["wing_kg"],w[0]["wing_kg"])
+        self.assertGreater(w[1]["mission_kg"],w[0]["mission_kg"])
+
+    def test_command_and_stop(self):
+        c=self.pts[2]["continuous"]
+        self.assertEqual([physics.phase_command(k,c) for k in ("DER","ICA","cruise","Reserve_Cruise")],
+                         [.93,.94,0.,0.])
+        for p in (self.p,self.a):
+            point=probes(p)[2]
+            pick=dict(candidate=point,phase="initial",proposal={})
+            row=fixture(p,0,"shared",1,pick,False)
+            self.assertGreater(row["score"],0) if p.case=="B" else self.assertLess(row["score"],0)
+            self.assertIsNone(fixture(p,0,"shared",4,pick,False)["score"])
+
+    def test_area_slices(self):
+        data=[dict(layout="wingtip",winglet="no",usable=True,wing_area=s,kg_per_kWh=v,stored_Wh=1/v)
+              for s,v in [(12.,5.),(14.,2.),(10.25,3.)]]
+        for case in ("A","B"):
+            self.assertTrue(analysis.area_profiles(data,case)[0]["middle_strictly_best"])
+        data[1]["usable"]=False
+        self.assertIsNone(analysis.area_profiles(data,"B")[0]["middle_strictly_best"])
+
+    @staticmethod
+    def simulated_worker():
+        from experiments.x57_case_b_formal.check import synthetic
+        def simulate(parent,task,required,expected,stop,entry,validator):
+            folder=parent/task["task"]
+            point=task["point"]
+            g,aux,_=domain.layout(point,task["config"]["geometry"])
+            raw=synthetic(task)
+            clock=task["key"]
+            m=expected[task["design"]][task["mode"]]
+            base.write(folder/"request.json",task)
+            base.write(folder/"response.json",raw)
+            audit=dict(mass=m,request_hash=digest(task),segments=[],realized_sections=task["stations"],
+                       rotor_centres_m=g["y_positions_m"]+aux,phases=[],finish=clock+"-2",
+                       response_sha256=sha256(folder/"response.json"))
+            for seg in raw["metrics"]["mission_solver_segments"]:
+                tag=seg["segment"]
+                audit["segments"].append(dict(tag=tag,minimum_kg=m["mission_kg"],maximum_kg=m["mission_kg"]))
+                if aux:
+                    cmd=physics.phase_command(tag,point["continuous"])
+                    audit["phases"].append(dict(segment=tag,command=cmd,mean_auxiliary_W=cmd*1000,
+                                                 residual_CdA_m2=0 if cmd else .001))
+            base.write(folder/"mass.json",audit)
+            base.write(folder/"started.json",dict(request_hash=digest(task),pid=1,start=clock+"-1"))
+            result=validator(task,raw,audit,required,expected[task["design"]])
+            result.update(pid=1,start=clock+"-1",finish=clock+"-2")
+            base.write(folder/"settled.json",result)
+            return result
+        return simulate
+
+    def test_gate_and_resume(self):
+        with TemporaryDirectory() as temp,patch.object(base,"evaluate",self.simulated_worker()):
+            folder=Path(temp)/"x57-arch-b-qualify-test"
+            folder.mkdir()
+            p=plan_for(self.p,"code","qualify",12)
+            for _ in range(2):
+                Campaign(folder,p,self.p,None,False).qualify()
+            stage=folder/(folder.name+"-n12")
+            self.assertTrue(base.read(stage/"report.json")["qualified"])
+            self.assertEqual(len(gzip.open(stage/"calls.jsonl.gz").readlines()),12)
+
+    def test_paired_dispatch(self):
+        from contextlib import contextmanager, nullcontext
+        from . import run
+        import sys
+        @contextmanager
+        def fake_service(entry,exe,log,msg):
+            idx=0
+            def step(seed,prev,ask=True):
+                nonlocal idx
+                if not ask:
+                    return
+                idx+=1
+                return dict(candidate=self.pts[idx-1],proposal={},phase="test")
+            yield step
+        locks=NS(locked=lambda path:nullcontext())
+        with TemporaryDirectory() as temp,patch.object(base,"evaluate",self.simulated_worker()), \
+                patch.object(run,"service",fake_service),patch.object(Campaign,"check",lambda s,a:None), \
+                patch.object(run,"SEEDS",SEEDS[:1]), \
+                patch.dict(sys.modules,{"experiments.x57_five_method_paper.durable":locks}):
+            for stage in ("ablation","external"):
+                folder=Path(temp)/("x57-arch-b-"+stage+"-test")
+                folder.mkdir()
+                plan=plan_for(self.p,"code",stage,12)
+                campaign=Campaign(folder,plan,self.p,None,False)
+                campaign.run(16)
+                archive=folder/(folder.name+"-n16")
+                report=base.read(archive/"report.json")
+                self.assertEqual(report["new_calls"],40 if stage=="ablation" else 32)
+                self.assertEqual(len(report["paired"]),3 if stage=="ablation" else 4)
+                ET.parse(archive/f"seed-{SEEDS[0]}.svg")
+                self.assertGreater((archive/"boundary.csv").stat().st_size,100)
