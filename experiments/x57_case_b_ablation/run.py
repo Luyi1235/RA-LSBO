@@ -23,7 +23,7 @@ TARGET=1.25
 ARM0="old_cold_gp"
 
 
-def serve():
+def serve(arm_type=None):
     import torch
     from experiments.x57_case_b_ablation.adapter import Arm
     torch.set_num_threads(1)
@@ -33,7 +33,7 @@ def serve():
         init=json.loads(sys.stdin.readline())
         p=Problem(init["physical"],Path(tmp)/"unused")
         require(p.schema_id==init["schema_id"],"Optimizer schema mismatch")
-        state=Arm(p,init["arm"],init["seed"],init["initial"],Path(tmp)/"optimizer")
+        state=(arm_type or Arm)(p,init["arm"],init["seed"],init["initial"],Path(tmp)/"optimizer")
         for line in sys.stdin:
             req=json.loads(line)
             require(req["seed"]==init["seed"],"Cross-seed request")
@@ -119,6 +119,13 @@ def paired(records,original,end):
 
 
 class Campaign(runner.Campaign):
+    entry = ENTRY
+    arms = ARMS
+    @property
+    def expected_calls(self):
+        return TOTAL
+    label = "CASE_B_ABLATION"
+
     def export_stage(self,end):
         base.verify_base()
         folder=self.out/(self.out.name+f"-n{end}")
@@ -175,7 +182,7 @@ class Campaign(runner.Campaign):
                         "Inspect unfinished call "+str(claim))
         self.reference,self.original=reference,original
         self.initial={s:reference[s][:INITIAL] for s in SEEDS}
-        pairs=[(s,a) for a in ARMS for s in SEEDS]
+        pairs=[(s,a) for a in self.arms for s in SEEDS]
         with ExitStack() as stack:
             self.histories={k:list(self.initial[k[0]]) for k in pairs}
             self.local={}
@@ -185,7 +192,7 @@ class Campaign(runner.Campaign):
                 init=dict(arm=arm,seed=s,schema_id=self.p.schema_id,physical=str(self.p.base),
                           initial=self.initial[s])
                 with gate:
-                    step=stack.enter_context(runner.service(ENTRY,sys.executable,self.out/f"{s}-{arm}.log",init))
+                    step=stack.enter_context(runner.service(self.entry,sys.executable,self.out/f"{s}-{arm}.log",init))
                 first[s,arm]=step(s,None)
                 require(first[s,arm]["proposal"]["risk_audit"]["variant"]==arm,"Wrong ablation")
                 def resume(seed,last,ask=True):
@@ -195,16 +202,16 @@ class Campaign(runner.Campaign):
                 self.live[s,arm]=(resume,Lock())
             self.jobs([(f"check/{s}/{a}",setup,(s,a)) for s,a in pairs])
             runner.pin(self.out/"first.json",{f"{s}/{a}":v["candidate"] for (s,a),v in first.items()})
-            print("VERIFIED_CASE_B_ABLATION_PRECHECK",len(first),flush=True)
+            print(f"VERIFIED_{self.label}_PRECHECK",len(first),flush=True)
             if check:
                 return
             for n in NODES:
                 self.jobs([(f"{s}/{a}",self.trajectory,(s,a,n)) for s,a in pairs])
                 self.export_stage(n)
-        require(len(self.done)==TOTAL,"Unexpected final budget")
+        require(len(self.done)==self.expected_calls,"Unexpected final budget")
         self.flush_uploads()
         require(not self.pending,"Retry uploads with the same command")
-        print("VERIFIED_CASE_B_ABLATION",TOTAL,flush=True)
+        print(f"VERIFIED_{self.label}",self.expected_calls,flush=True)
 
 
 def main():

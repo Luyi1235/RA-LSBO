@@ -89,8 +89,10 @@ class Ablation(MultiRisk):
 
 
 class Arm:
+    implementation = Ablation
+
     def __init__(self,p,arm,seed,initial,folder):
-        self.engine=Ablation(p,seed,initial,folder,arm,set())
+        self.engine=self.implementation(p,seed,initial,folder,arm,set())
         self.arm=arm
         self.pos=INITIAL
         if self.engine.optimizer.settings.budget!=END:

@@ -152,7 +152,8 @@ def configure_native_search(optimizer, *, reserve, joint_final=False, audit=Fals
 
     def fit_native(*args, **kwargs):
         factory = original.__globals__["Surrogate"]
-        priors = getattr(getattr(optimizer, "risk_policy", None), "priors", {})
+        policy = getattr(optimizer, "risk_policy", None)
+        priors = tuple(getattr(policy, "priors", {})) + tuple(getattr(policy, "local_margins", ()))
         if not priors:
             return factory(*args, **kwargs)
         # Temporarily omit only the default independent GPs replaced in with_energy.
