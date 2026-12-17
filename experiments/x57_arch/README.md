@@ -1,3 +1,45 @@
+# Case B · P0.2 low-speed allocation diagnostic
+
+Run `experiments/x57_arch/run.py --stage allocation --case B --workers 12` with the
+P0.1 workstation interpreter. Add --prepare-only to generate and check the plan without
+MDA. This diagnostic does not start an optimization or qualify an optimizer. The
+default without arguments is still the old qualification stage.
+
+The 12 flights form the Cartesian product of areas 10.25, 10.75, 11.25 and 11.75 m²
+with 4, 8 or 12 auxiliary propellers. All other design coordinates come from P0.1
+task 006, including 41 kg payload. New position 002 repeats that design because its
+live flight conditions are required for the secondary low-speed evaluations. Compare
+against the archived 49162.43139 Wh and 32.3478958 m/s. Reproduction tolerances
+are 0.01 Wh and 1e-5 m/s. The result commit for that reference is
+a7f546c2f1244e1c21899c4f84c3b5ffe04d7e51.
+
+The official evaluator runs unchanged. When the powered lift screen has an admissible
+point, compare its common design RPM fraction to a second allocation on the same
+aircraft. Compute mean actual DER angular velocity divided by design angular velocity
+in each group. Normalize both by the larger group fraction and scale jointly via the
+original screening routine. This preserves the observed group speed proportion.
+Recompute blade loads at 31.4 m/s, 8 degrees, minimum mission SOC, and at most the
+original selected electrical draw. No motor exceeds its design RPM in this test.
+Compare actual draw in power_split.csv, since this is an equal cap, not guaranteed
+identical electrical consumption. No control is selected by looking at its lift benefit.
+
+Each fully paired flight uses wake on/off at 48x5, 40x5 and 56x5 for both policies.
+This includes the original 48x5 pair and up to five supplementary pairs, without
+charging them as extra full missions. Do not use these timings as baseline optimization
+timings. A sign change across grids is reported as grid_sensitive. Retain the original
+quarantine bands. Missing comparisons and energy stops give no secondary stall label.
+The archived primary label, energy and feasibility cannot be changed by this diagnostic.
+The estimates use attached flow without low-speed trim or separation and do not
+constitute a validated maximum lift or an approved control schedule.
+
+Read matrix.csv for primary feasibility, other violations and the two grid decisions.
+shadow_only_pass counts complete points with all other constraints met, no primary
+quarantine, a stall failure on all three common grids and a pass on all three
+secondary grids. It is diagnostic only. Check report.json for anchor_reproduced and
+errors. The archive is published even if these two checks then flag a review.
+There is no automatic release to ablation. Review competition in kg/kWh and
+constraint margins as well as feasibility before considering a new protocol.
+
 # X-57 derivative P0.1 · auxiliary drive voltage qualification
 
 This is a development study. The existing Case A and Case B archives remain independent.

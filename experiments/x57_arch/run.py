@@ -5,7 +5,7 @@ from pathlib import Path
 ENTRY=Path(__file__).resolve()
 sys.path.insert(0,str(ENTRY.parents[2]))
 from experiments.x57_case_b_formal import run as core
-from experiments.x57_arch import physics, analysis, recheck
+from experiments.x57_arch import physics, analysis, recheck, allocation
 from experiments.x57_arch.domain import Problem, LAYOUTS, ASSUMPTIONS, expected, roster, TC
 from experiments.x57_arch.policies import ARMS, EXTERNAL, validate, record, serve
 from experiments.x57_case_b_formal.results import table
@@ -23,7 +23,11 @@ import uuid
 
 base=core.base
 if __name__=="__main__" and sys.argv[1:2]==["--worker"]:
-    base.worker(Path(sys.argv[2]),install=physics.install)
+    def setup(request,audit):
+        physics.install(request,audit)
+        if request.get("allocation_probe"):
+            allocation.install()
+    base.worker(Path(sys.argv[2]),install=setup)
     raise SystemExit(0)
 if __name__=="__main__" and sys.argv[1:2]==["--service"]:
     serve()
@@ -55,7 +59,11 @@ def plan_for(p,code,stage,workers):
               seeds=SEEDS,arms=arms,initial=INITIAL,total_budget=END,checkpoints=NODES,
               expected_calls=len(SEEDS)*((INITIAL if stage=="ablation" else 0)+len(arms)*(END-INITIAL)),
               lsbo={f.name:sha256(f) for f in sorted((p.base/"lsbo").glob("*.py"))})
-    if stage=="qualify":
+    if stage=="allocation":
+        points=allocation.matrix(p,probes(p)[5])
+        plan.update(seeds=[0],initial=0,total_budget=12,expected_calls=12,checkpoints=[12],
+                    rosters={"0":dict(points=points)},allocation=allocation.SPEC)
+    elif stage=="qualify":
         plan.update(seeds=[0],initial=0,total_budget=12,expected_calls=12,checkpoints=[12],
                     rosters={"0":dict(points=probes(p))})
     else:
@@ -96,6 +104,8 @@ def verified(root,p,plan,s,arm,i):
     f=root/"tasks"/str(s)/arm/f"{i:03d}"
     pick=base.read(f/"selection.json")
     task=p.request(pick,plan["code"],s,arm,i)
+    if plan["stage"]=="allocation":
+        task["allocation_probe"]=True
     require(base.read(f/"request.json")==task,"Unexpected request")
     audit,start,raw=[base.read(f/(name+".json")) for name in ("mass","started","response")]
     require(audit["response_sha256"]==sha256(f/"response.json") and start["request_hash"]==digest(task),
@@ -134,6 +144,8 @@ class Campaign(core.Campaign):
     def evaluate(self,s,arm,i,pick):
         require(not self.stop.is_set(),"Paused")
         task=self.p.request(pick,self.plan["code"],s,arm,i)
+        if self.stage=="allocation":
+            task["allocation_probe"]=True
         parent=self.tasks/str(s)/arm
         folder=parent/task["task"]
         folder.mkdir(parents=True,exist_ok=True)
@@ -304,7 +316,7 @@ class Campaign(core.Campaign):
                          direct_source=self.comparison.name,unit=self.plan["units"]),rows,files)
 
     def run(self,stop):
-        if self.stage!="qualify":
+        if self.stage not in ("qualify","allocation"):
             target=len(SEEDS)*((INITIAL if self.stage=="ablation" else 0)+len(self.arms)*(stop-INITIAL))
             self.total=max(target,self.before)
             print("Stage target",target,"through",stop,"of",END,flush=True)
@@ -313,7 +325,15 @@ class Campaign(core.Campaign):
             with locked(claim.parent/"worker.lock"):
                 require(all((claim.parent/n).exists() for n in ("mass.json","response.json")),
                         "Inspect interrupted worker, do not redispatch "+str(claim))
-        if self.stage=="qualify":
+        if self.stage=="allocation":
+            self.jobs([(f"allocation/{i}",self.init_point,(0,i)) for i in range(1,13)])
+            rows=[verified(self.out,self.p,self.plan,0,"shared",i) for i in range(1,13)]
+            report,files=allocation.summarize(rows)
+            self.save(12,report,rows,{**files,**recheck.diagnostics(rows)})
+            print("P0.1 anchor reproduced:",report["anchor_reproduced"],
+                  "shadow errors:",report["errors"],flush=True)
+            require(report["anchor_reproduced"] and not report["errors"],"Diagnostic needs review")
+        elif self.stage=="qualify":
             self.qualify()
         else:
             self.jobs([(f"smoke/{a}",self.check,(a,)) for a in self.arms])
@@ -338,7 +358,7 @@ def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--workers",type=int,choices=range(1,13),default=12)
     parser.add_argument("--case",choices=("A","B"),default="B")
-    parser.add_argument("--stage",choices=("qualify","ablation","external"),default="qualify")
+    parser.add_argument("--stage",choices=("qualify","allocation","ablation","external"),default="qualify")
     parser.add_argument("--until",type=int,choices=NODES,default=64)
     parser.add_argument("--prepare-only",action="store_true")
     parser.add_argument("--no-push",action="store_true")
@@ -362,7 +382,7 @@ def main():
         print("VERIFIED_X57_ARCH_PLAN",plan["expected_calls"],flush=True)
         if args.prepare_only:
             return
-        if args.stage!="qualify":
+        if args.stage not in ("qualify","allocation"):
             name=out.name.replace("-"+args.stage+"-","-qualify-")
             gate=base.read(out.parent/name/(name+"-n12")/"report.json")
             require(gate["code"]==code and gate["qualified"],"Physical qualification missing")
