@@ -191,7 +191,10 @@ class Study(TestCase):
                 audit["segments"].append(dict(tag=tag,minimum_kg=m["mission_kg"],maximum_kg=m["mission_kg"]))
                 if aux:
                     cmd=physics.phase_command(tag,point["continuous"])
-                    audit["phases"].append(synthetic_phase(tag,cmd,len(aux)))
+                    phase=synthetic_phase(tag,cmd,len(aux))
+                    if not cmd and "cost_probe" in task:
+                        phase["residual_CdA_m2"]=domain.stopped_area(point)*task["cost_probe"]["retain_drag"]
+                    audit["phases"].append(phase)
             base.write(folder/"mass.json",audit)
             base.write(folder/"started.json",dict(request_hash=digest(task),pid=1,start=clock+"-1"))
             result=validator(task,raw,audit,required,expected[task["design"]])

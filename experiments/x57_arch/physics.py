@@ -7,7 +7,7 @@ import sys
 import traceback
 import numpy as np
 
-from .domain import DUAL, ASSUMPTIONS, installed, layout, mass, project, sizing, stations
+from .domain import DUAL, ASSUMPTIONS, installed, layout, mass, project, sizing, stations, stopped_area
 
 require=mass.require
 
@@ -161,6 +161,7 @@ def apply_controls(seg,net,primary,aux,cmd,drag,attempts):
 def schedule(nexus,task,diagnostics,audit):
     from problems.x57.dep_groups import SEGMENTS
     mission=nexus.missions.base_mission
+    folded=stopped_area(task["point"])*task.get("cost_probe",{}).get("retain_drag",1)
     original=mission.process.initialize.energy
     c=task["point"]["continuous"]
     @diagnosed
@@ -181,7 +182,7 @@ def schedule(nexus,task,diagnostics,audit):
             for prop in net.propulsors:
                 prop.active=bool(cmd or prop.tag in main)
             seg.assigned_control_variables.throttle.assigned_propulsors=[main]
-            drag=0. if cmd else len(aux)*math.pi*c["lift_diameter"]**2/4*ASSUMPTIONS["folded_cda_per_disk"]
+            drag=0. if cmd else folded
             jobs.append((seg,net,main,aux,cmd,drag))
         original(m)
         for args in jobs:
@@ -212,7 +213,7 @@ def schedule(nexus,task,diagnostics,audit):
         require(len(powers)==task["point"]["discrete"]["lift_count"],"Lost lift group")
         drag=seg.state.conditions.aerodynamics.coefficients.drag.dep_stopped_rotors
         area=float(seg.analyses.aerodynamics.vehicle.reference_area)
-        cda=0. if cmd else len(powers)*math.pi*c["lift_diameter"]**2/4*ASSUMPTIONS["folded_cda_per_disk"]
+        cda=0. if cmd else folded
         require(np.allclose(drag,cda/area),"Stopped drag not in trim")
         audit["phases"].append(dict(segment=seg.tag,command=cmd,drives=drives,mean_auxiliary_W=float(np.mean(sum(powers))),
                                     residual_CdA_m2=cda))

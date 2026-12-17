@@ -127,8 +127,16 @@ def stations(point):
             for t,r,angle in zip(eta,ratio,[c["dihedral"],c["dihedral"],cant,0.])]
 
 
+def stopped_area(point):
+    return (point["discrete"]["lift_count"]*math.pi*point["continuous"]["lift_diameter"]**2/4
+            *ASSUMPTIONS["folded_cda_per_disk"])
+
+
 def sizing(original, task):
-    fixed=1115.+task["payload_kg"]+task["installed"]["delta_kg"]
+    delta=task["installed"]["delta_kg"]
+    if not task.get("cost_probe",{}).get("retain_mass",True):
+        delta-=sum(task["installed"]["lift"].values())
+    fixed=1115.+task["payload_kg"]+delta
     mass.require(original.__globals__["_FIXED_MASS"]==1156. and fixed>0,"Unexpected reference mass")
     native=FunctionType(original.__code__,dict(original.__globals__,_FIXED_MASS=fixed))
     def solve(wing):
@@ -138,7 +146,7 @@ def sizing(original, task):
         return native(w)
     def ledger(w):
         return dict(fixed_excluding_payload_kg=1115.,payload_kg=task["payload_kg"],
-                    propulsion_delta_kg=task["installed"]["delta_kg"],wing_kg=w,nominal_kg=1156.+w,
+                    propulsion_delta_kg=delta,wing_kg=w,nominal_kg=1156.+w,
                     design_mass_kg=fixed+w,mission_kg=fixed+w)
     return solve,ledger
 

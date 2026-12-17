@@ -4,7 +4,7 @@ import json
 from contextlib import redirect_stdout
 from tempfile import TemporaryDirectory
 from pathlib import Path
-from .domain import Problem, DUAL, model, expected, mass
+from .domain import Problem, DUAL, model, expected, mass, stopped_area
 from experiments.x57_case_b_transport.run import validate as original
 from .physics import phase_command
 import math
@@ -42,8 +42,13 @@ def validate(task,raw,audit,constraints,checks):
                          v["rpm_mean"]==v["input_mean_W"]==0),"Invalid drive telemetry")
             require(math.isclose(sum(v["input_mean_W"] for v in drives),r["mean_auxiliary_W"],abs_tol=1e-6),
                     "Power sum mismatch")
-            require(r["command"]==cmd and ((r["mean_auxiliary_W"]>0 and not r["residual_CdA_m2"])
-                    if cmd else (r["mean_auxiliary_W"]==0 and r["residual_CdA_m2"]>0)),"Bad group power or drag")
+            power,drag=r["mean_auxiliary_W"],r["residual_CdA_m2"]
+            valid_drag=drag>0
+            if "cost_probe" in task:
+                expected_drag=stopped_area(task["point"])*task["cost_probe"]["retain_drag"]
+                valid_drag=math.isclose(drag,expected_drag,rel_tol=0.,abs_tol=1e-10)
+            require(r["command"]==cmd and ((power>0 and drag==0) if cmd else (power==0 and valid_drag)),
+                    "Bad group power or drag")
     else:
         require(not phases,"Unexpected lift group")
     row["hardware"]=dict(phases=phases,drive_attempts=audit.get("drive_attempts",{}),sections=audit["realized_sections"],rotors=audit["rotor_centres_m"],
@@ -57,6 +62,10 @@ def record(task,proposal,receipt,raw,folder):
                                                                      payload_kg=task["payload_kg"])))
     row=model.record(task,old,receipt,raw,folder)
     row.update(candidate=task["point"],hardware=receipt["hardware"])
+    if "cost_probe" in task:
+        row.update(cost_probe=task["cost_probe"],diagnostic_only=True,score=None)
+        row["feedback"]["optimization_loss"]=None
+        return row
     energy=row["feedback"]["objective_Wh"]
     if task["mode"]=="arch_A":
         row["feedback"]["optimization_loss"]=energy

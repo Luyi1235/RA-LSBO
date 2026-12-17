@@ -1,3 +1,79 @@
+# Case B · P0.3 auxiliary mass and folded-rotor drag sensitivity
+
+Use the [P0.3 workstation instructions](P03.md) for this development branch.
+The new stage is `--case B --stage cost`. Running without arguments still selects
+the older qualification study. P0.2 is complete. Do not redispatch it.
+
+## P0.2 evidence and decision
+
+The [P0.2 ledger and tables](https://github.com/Luyi1235/RA-LSBO/tree/9547f836b89c37ef26b885cbd42a0d798d952d4b/results/x57-arch-b-allocation-8a59299f38-n12)
+contain 12 distinct charged calls with a peak of 12. All seven archive hashes were
+checked. Rebuilding the four CSVs from the compressed records recovered 12 design
+rows, 42 grid/policy rows, 123 solver rows and 952 drive rows. All recorded segment
+solves converged. Five flights stopped on verified terminal-energy prefixes.
+No stopped flight contributes an objective or low-speed comparison.
+
+| P0.2 id | Area m² | Rotors | Stored Wh | Common speed 48×5 | Grouped speed 48×5 | Official outcome or violation |
+|---|---:|---:|---:|---:|---:|---|
+| 001 | 10.25 | 4 | 47274.97 | 32.259 | 31.824 | stall |
+| 002 | 10.25 | 8 | 49162.43 | 32.348 | 31.493 | stall |
+| 004 | 10.75 | 4 | 47646.08 | 31.544 | 31.059 | stall |
+| 005 | 10.75 | 8 | 49545.06 | 31.652 | 30.828 | stall, SOC |
+| 007 | 11.25 | 4 | 48033.22 | 30.904 | 30.439 | usable |
+| 008 | 11.25 | 8 | 49937.45 | 31.008 | 30.206 | SOC, terminal energy |
+| 010 | 11.75 | 4 | 48608.51 | 30.323 | 29.958 | usable |
+
+Speeds are in m/s. Design 002 repeats P0.1 design 006 at the same candidate hash,
+49162.431391 Wh and 32.347896 m/s. Across the seven complete flights the mean
+auxiliary ESC input divided by total terminal power (mean of per-flight fractions)
+increased from 5.60% to 34.06%. Grouped draw was 28–197 W below the common cap.
+At 48×5 mean ΔCL increased from 0.0461 to 0.1237 and mean speed fell by 0.604 m/s.
+All 21 paired grid checks improved in direction. These are seven flights with
+repeated grid checks. The three grouped values for 002 were 31.3465, 31.4928 and
+31.6308 at 40, 48 and 56 spanwise panels. Only 004 newly passed all three grids
+and all other constraints. Preserve the common control and original 31.4 m/s limit
+until there is a better validated low-speed model.
+
+The best official dual result was 007 at 0.85358 kg/kWh, below the best observed
+[qualification controls](https://github.com/Luyi1235/RA-LSBO/blob/a7f546c2f1244e1c21899c4f84c3b5ffe04d7e51/results/x57-arch-b-qualify-95ad20c3fc-n12/report.json)
+of 0.86959 for wingtip and 0.91682 for distributed cruise at 41 kg. These designs
+have different areas. No global ordering of optimized architectures follows.
+IDs 003, 006, 009, 012 (all 12-rotor probes) and 011 (8 rotors) stopped early.
+The slice supplies no evidence of an interior optimum in rotor count.
+
+## P0.3 design
+
+Going from 4 to 8 auxiliary rotors at 10.25, 10.75 and 11.25 m² added 1887.46,
+1898.98 and 1904.23 Wh of stored energy. Respectively 98.46%, 98.40% and 98.39%
+of the terminal-energy differences arose after ICA. Zero recorded auxiliary
+drive power during those segments rules out continuing electrical draw by those
+drives. It does not identify the aerodynamic or mass contributions.
+
+Freeze the 10.25 and 11.25 m² pairs (001, 002, 007, 008) to span a stall-limited
+slice and a slice with a usable design. For each, reuse the original m1d1 flight
+and run m0d1, m1d0 and m0d0. The archived baseline is read from its pinned SHA-256
+ledger and checked against the geometry, settings, mass model and energy balance.
+Here m switches the auxiliary mass allowance including motor, mount/controller,
+propeller and wire. Resize the wing with the applied mass. The main mass and
+reference subtraction stay fixed. The d switch controls only the explicit stopped
+rotor drag area (0.006 times disk area) after ICA. The flight model still contains
+the auxiliary hardware, nacelles, active controllers, and wake computation.
+Zero terms are sensitivity endpoints. All cells are excluded from BO.
+
+For each energy metric E, use the following signed effects in Wh.
+
+* Mass effect = [(E11 − E01) + (E10 − E00)] / 2
+* Drag effect = [(E11 − E10) + (E01 − E00)] / 2
+* Interaction = E11 − E10 − E01 + E00
+
+The first two sum to E11 − E00. Report interaction separately. Missing completion
+leaves the block's contrasts blank. For each area compare the 8-minus-4 difference
+of the two effects with the observed gap. The remaining E00 difference contains
+all other changes, including propulsion operation and possible nacelle effects.
+A dedicated aerodynamic audit is needed before assigning it to nacelle drag.
+The diagnostic cannot establish calibrated masses, a validated drag coefficient
+or a new optimum. Review these results before releasing any optimization.
+
 # Case B · P0.2 low-speed allocation diagnostic
 
 Run `experiments/x57_arch/run.py --stage allocation --case B --workers 12` with the
