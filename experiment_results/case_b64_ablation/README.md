@@ -1,6 +1,6 @@
 # Case B · 修正版 RA-LSBO Direct 配对消融
 
-[外部比较](../case_b64_six/) · [按种子](per_seed.csv) · [按检查点](checkpoints.csv) · [逐对差异](paired.csv) · [配对统计](comparison.csv) · [目标敏感性](targets.csv) · [跨构型共享机制复核](sharing.md)
+[外部比较](../case_b64_six/) · [按种子](per_seed.csv) · [按检查点](checkpoints.csv) · [逐对差异](paired.csv) · [配对统计](comparison.csv) · [目标敏感性](targets.csv) · [跨构型共享机制复核](sharing.md) · [双因素共享消融](factorial/)
 
 6 个开发种子，每种方法共 64 次评价，含 8 次共享初始化。Direct 复用同工况的归档轨迹。三项消融各自从第 9 次起独立选点，共新增 18 × 56 = 1,008 次 RCAIDE 评价。每个种子只算一次配对，提前终止也计费。
 
