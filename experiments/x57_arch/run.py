@@ -5,7 +5,7 @@ from pathlib import Path
 ENTRY=Path(__file__).resolve()
 sys.path.insert(0,str(ENTRY.parents[2]))
 from experiments.x57_case_b_formal import run as core
-from experiments.x57_arch import physics, analysis, recheck, allocation, cost, nacelle
+from experiments.x57_arch import physics, analysis, recheck, allocation, cost, nacelle, current
 from experiments.x57_arch.domain import Problem, LAYOUTS, ASSUMPTIONS, expected, roster, TC
 from experiments.x57_arch.policies import ARMS, EXTERNAL, validate, record, serve
 from experiments.x57_case_b_formal.results import table
@@ -27,6 +27,8 @@ if __name__=="__main__" and sys.argv[1:2]==["--worker"]:
         physics.install(request,audit)
         if request.get("allocation_probe"):
             allocation.install()
+        if request.get("current_probe"):
+            current.install(audit)
         if "nacelle_probe" in request:
             nacelle.install(request)
     base.worker(Path(sys.argv[2]),install=setup)
@@ -66,6 +68,10 @@ def plan_for(p,code,stage,workers):
         plan.update(seeds=[0],initial=0,total_budget=12,expected_calls=12,checkpoints=[12],
                     rosters={"0":dict(points=points)},units="Wh",direction="diagnostic")
         plan[stage]=cost.SPEC if stage=="cost" else nacelle.SPEC
+    elif stage=="current":
+        points=current.matrix(p,probes(p)[5])
+        plan.update(seeds=[0],initial=0,total_budget=12,expected_calls=12,checkpoints=[12],
+                    rosters={"0":dict(points=points)},current=current.SPEC,units="Wh",direction="diagnostic")
     elif stage=="allocation":
         points=allocation.matrix(p,probes(p)[5])
         plan.update(seeds=[0],initial=0,total_budget=12,expected_calls=12,checkpoints=[12],
@@ -116,6 +122,8 @@ def request_for(p,plan,s,arm,i,pick):
     task=p.request(pick,plan["code"],s,arm,i)
     if plan["stage"]=="allocation":
         task["allocation_probe"]=True
+    elif plan["stage"]=="current":
+        task["current_probe"]=True
     elif plan["stage"]=="cost":
         task=cost.task_for(task,i)
     elif plan["stage"]=="nacelle":
@@ -335,7 +343,7 @@ class Campaign(core.Campaign):
                          direct_source=self.comparison.name,unit=self.plan["units"]),rows,files)
 
     def run(self,stop):
-        if self.stage not in ("qualify","allocation","cost","nacelle"):
+        if self.stage not in ("qualify","allocation","cost","nacelle","current"):
             target=len(SEEDS)*((INITIAL if self.stage=="ablation" else 0)+len(self.arms)*(stop-INITIAL))
             self.total=max(target,self.before)
             print("Stage target",target,"through",stop,"of",END,flush=True)
@@ -360,6 +368,13 @@ class Campaign(core.Campaign):
             report,files=cost.summarize(self.source_rows,rows)
             self.save(12,report,rows,{**files,**recheck.diagnostics(rows)})
             print("Complete mass/drag blocks:",report["complete_blocks"],"/ 4",flush=True)
+        elif self.stage=="current":
+            self.jobs([(f"current/{i}",self.init_point,(0,i)) for i in range(1,13)])
+            rows=[verified(self.out,self.p,self.plan,0,"shared",i) for i in range(1,13)]
+            report,files=current.summarize(rows)
+            self.save(12,report,rows,{**files,**recheck.diagnostics(rows)})
+            print("P0.5 diagnostic status",report["statuses"],flush=True)
+            require(not report["errors"],"Current diagnostic needs review")
         elif self.stage=="allocation":
             self.jobs([(f"allocation/{i}",self.init_point,(0,i)) for i in range(1,13)])
             rows=[verified(self.out,self.p,self.plan,0,"shared",i) for i in range(1,13)]
@@ -393,7 +408,7 @@ def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--workers",type=int,choices=range(1,13),default=12)
     parser.add_argument("--case",choices=("A","B"),default="B")
-    parser.add_argument("--stage",choices=("qualify","allocation","cost","nacelle","ablation","external"),default="qualify")
+    parser.add_argument("--stage",choices=("qualify","allocation","cost","nacelle","current","ablation","external"),default="qualify")
     parser.add_argument("--until",type=int,choices=NODES,default=64)
     parser.add_argument("--prepare-only",action="store_true")
     parser.add_argument("--no-push",action="store_true")
@@ -423,7 +438,7 @@ def main():
         print("VERIFIED_X57_ARCH_PLAN",plan["expected_calls"],flush=True)
         if args.prepare_only:
             return
-        if args.stage not in ("qualify","allocation","cost","nacelle"):
+        if args.stage not in ("qualify","allocation","cost","nacelle","current"):
             name=out.name.replace("-"+args.stage+"-","-qualify-")
             gate=base.read(out.parent/name/(name+"-n12")/"report.json")
             require(gate["code"]==code and gate["qualified"],"Physical qualification missing")

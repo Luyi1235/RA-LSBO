@@ -62,6 +62,10 @@ def record(task,proposal,receipt,raw,folder):
                                                                      payload_kg=task["payload_kg"])))
     row=model.record(task,old,receipt,raw,folder)
     row.update(candidate=task["point"],hardware=receipt["hardware"])
+    if task.get("current_probe"):
+        row.update(current_probe=True,diagnostic_only=True,score=None)
+        row["feedback"]["optimization_loss"]=None
+        return row
     if "cost_probe" in task:
         row.update(cost_probe=task["cost_probe"],diagnostic_only=True,score=None)
         if "nacelle_probe" in task:

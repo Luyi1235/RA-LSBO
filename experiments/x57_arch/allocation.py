@@ -45,7 +45,7 @@ def fractions(props,seed):
     return tuple(v/max(means) for v in means)
 
 
-def grouped_point(candidate,evaluator,diag,settings,cap):
+def operating_model(candidate,evaluator,diag,settings,cap):
     from problems.x57 import simplified_powered_lift as lift
     from problems.x57.powered_lift_probe import flight_conditions,drive_power
     from RCAIDE.Library.Methods.Powertrain.Converters.Rotor.compute_rotor_performance import compute_rotor_performance
@@ -60,11 +60,11 @@ def grouped_point(candidate,evaluator,diag,settings,cap):
     soc=float(diag["minimum_recorded_soc"])
     require(0<soc<=1 and 0<cap<=float(diag["maximum_terminal_power_W"]),"Wrong electrical envelope")
 
-    def trial(scale):
+    def trial_pair(main,aux):
         c=flight_conditions(seed,lift.SCREEN_SPEED_MPS,settings["reference_alpha_deg"])
         for p in props:
             rot=c.energy.converters[p.rotor.tag]
-            ratio=scale*factors[int(p.tag.startswith("lift_prop_"))]
+            ratio=aux if p.tag.startswith("lift_prop_") else main
             rot.omega=np.array([[float(p.rotor.cruise.design_angular_velocity)*ratio]])
             rot.throttle=np.ones((1,1))
             rot.design_flag=False
@@ -74,6 +74,14 @@ def grouped_point(candidate,evaluator,diag,settings,cap):
                 return dict(electrical=dict(within_reference_envelope=False,reason="windmilling_not_credited"))
         return dict(conditions=c,electrical=drive_power(props,c,soc,hotel))
 
+    return trial_pair,props,factors
+
+
+def grouped_point(candidate,evaluator,diag,settings,cap):
+    from problems.x57 import simplified_powered_lift as lift
+    pair,_,factors=operating_model(candidate,evaluator,diag,settings,cap)
+    def trial(scale):
+        return pair(scale*factors[0],scale*factors[1])
     point,trials=lift.choose_operating_point(trial,cap)
     return point,trials,factors
 
@@ -90,17 +98,8 @@ def compact(report,factors):
                 cl_off=paired["off"]["wing_CL"],cl_on=paired["on"]["wing_CL"])
 
 
-def compare(native,candidate,evaluator,diag,settings,official):
-    """Reuse the native wake-on/off VLM and lift conversion with a private summary."""
-    if not official.get("applied"):
-        return dict(status="no_official_powered_point",grids=[])
+def grid_runner(native,candidate,evaluator,diag,settings,official,point):
     cap=float(official["electrical"]["terminal_power_W"])
-    point,trials,weights=grouped_point(candidate,evaluator,diag,settings,cap)
-    result=dict(status="ok" if point else "no_grouped_powered_point",cap_W=cap,
-                trials=trials,group_weights=weights,grids=[])
-    if point:
-        require(point["electrical"]["within_reference_envelope"] and
-                0<point["electrical"]["terminal_power_W"]<=cap,"Shadow point exceeds P0.1 budget")
     # Inject a fixed operating point only in a private copy of the calculation function.
     # Keep the original VLM, the original nominal hardware, dry CL and dry stall speed.
     def frozen_point(evaluate,power_limit_W):
@@ -114,6 +113,21 @@ def compare(native,candidate,evaluator,diag,settings,official):
         report={}
         fn(proxy,evaluator,diag,dict(settings,spanwise_panels=n),report)
         return report
+    return run,other
+
+
+def compare(native,candidate,evaluator,diag,settings,official):
+    """Reuse the native wake-on/off VLM and lift conversion with a private summary."""
+    if not official.get("applied"):
+        return dict(status="no_official_powered_point",grids=[])
+    cap=float(official["electrical"]["terminal_power_W"])
+    point,trials,weights=grouped_point(candidate,evaluator,diag,settings,cap)
+    result=dict(status="ok" if point else "no_grouped_powered_point",cap_W=cap,
+                trials=trials,group_weights=weights,grids=[])
+    if point:
+        require(point["electrical"]["within_reference_envelope"] and
+                0<point["electrical"]["terminal_power_W"]<=cap,"Shadow point exceeds P0.1 budget")
+    run,other=grid_runner(native,candidate,evaluator,diag,settings,official,point)
     require(settings["spanwise_panels"]==48 and settings["chordwise_panels"]==5,"Unexpected nominal grid")
     for n in GRIDS:
         old=official if n==48 else run(native,n)

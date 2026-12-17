@@ -1,3 +1,10 @@
+# Case B · P0.5 independent auxiliary current diagnostic
+
+See [P0.4 results, P0.5 protocol and Windows instructions](P05.md).
+Use `run_p05.ps1` or `--case B --stage current --workers 12` for 12 new nominal
+missions with three low-speed controls. Official labels stay unchanged.
+The stages below are historical.
+
 # Case B · P0.4 auxiliary nacelle sensitivity
 
 See [P0.3 results, P0.4 protocol and Windows instructions](P04.md).

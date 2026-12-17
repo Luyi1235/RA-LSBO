@@ -47,6 +47,7 @@ class Allocation(TestCase):
         from problems.x57 import simplified_powered_lift as lift,powered_lift_probe as probe
         from copy import deepcopy
         props=[NS(tag=("lift_prop_" if i>=2 else "propulsor_")+str(i),active=True,
+                  motor=NS(design_current=10.),electronic_speed_controller=NS(efficiency=1.),
                   rotor=NS(tag=str(i),cruise=NS(design_angular_velocity=100.))) for i in range(6)]
         seed=NS(energy=NS(converters={str(i):NS(omega=np.array([[50. if i<2 else 90.]])) for i in range(6)}))
         bus=NS(efficiency=1.,avionics=NS(power_draw=0.),payload=NS(power_draw=0.))
@@ -59,9 +60,10 @@ class Allocation(TestCase):
             r=c.energy.converters[rot.tag]
             r.power=r.omega**3
         def drive(props,c,soc,hotel):
-            components=[dict(tag=p.tag,esc_input_W=float(c.energy.converters[p.rotor.tag].power[0,0])) for p in props]
+            components=[dict(tag=p.tag,motor_current_A=float(c.energy.converters[p.rotor.tag].omega[0,0])*.1,
+                        shaft_W=float(c.energy.converters[p.rotor.tag].power[0,0]),esc_input_W=float(c.energy.converters[p.rotor.tag].power[0,0])) for p in props]
             return dict(components=components,terminal_power_W=sum(r["esc_input_W"] for r in components),
-                        within_reference_envelope=True)
+                        within_reference_envelope=True,soc=soc,required_max_throttle=.8)
         def vlm(c,options,vehicle):
             x=1.+(.002*float(c.energy.converters["2"].omega[0,0]) if options.propeller_wake_model else 0)
             return NS(CLift_wings={"wing":np.array([[x]])},CLift=np.array([[x]]),CDrag_induced=np.array([[.01]]))
@@ -85,6 +87,36 @@ class Allocation(TestCase):
                 self.assertAlmostEqual(other["aux_fraction"]/other["main_fraction"],1.8)
                 self.assertGreater(other["aux_W"],common["aux_W"])
                 self.assertAlmostEqual(common["stall_mps"],before["stall_speed"])
+
+            # P0.5 exercises the same native lift function with independently selected RPMs.
+            from . import current
+            drives=[dict(tag=p.tag,input_mean_W=735.,actual_mean_V=100.,dc_min_V=200.,dc_max_V=200.,
+                         duty_min=.5,duty_max=.5) for p in props[2:]]
+            hardware=dict(phases=[dict(segment="DER",drives=drives)])
+            candidate.summary=NS(cl_max_3d=1.9,stall_speed=32.8)
+            with patch.object(lift,"calculate",lift.calculate):
+                current.install(hardware)
+                fresh={}
+                lift.calculate(candidate,evaluator,diag,lift.DEFAULTS,fresh)
+            self.assertEqual(fresh,report)
+            self.assertEqual(vars(candidate.summary),before)
+            shadow=diag["shadow_current"]
+            self.assertEqual(shadow["status"],"ok",shadow.get("reason"))
+            for g,old in zip(shadow["grids"],result["grids"]):
+                self.assertEqual(g["common"],old["common"])
+                self.assertEqual(g["grouped"],old["grouped"])
+                self.assertAlmostEqual(g["current"]["aux_fraction"],.735,delta=current.TOL)
+                self.assertLessEqual(g["current"]["terminal_W"],g["common"]["terminal_W"])
+                self.assertNotEqual(g["current"]["delta_cl"],g["grouped"]["delta_cl"])
+            diag.update(component_scaling=dict(components=[dict(tag=p.tag,motor_design_current_A=10.)
+                                                           for p in props]),simplified_powered_lift=fresh,
+                        propulsion_research=dict(components=[dict(tag=p.tag,esc_efficiency=1.) for p in props]))
+            record=dict(hardware=hardware,worker_result=dict(metrics=diag))
+            ratios=current.verify_control(record,shadow)
+            self.assertAlmostEqual(ratios["current"][1],.735,delta=current.TOL)
+            shadow["grids"][0]["current"]["main_fraction"]+=.01
+            with self.assertRaises(ValueError):
+                current.verify_control(record,shadow)
 
     def test_pipeline(self):
         from experiments.x57_case_b_formal import check
