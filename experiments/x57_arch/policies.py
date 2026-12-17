@@ -70,6 +70,8 @@ def record(task,proposal,receipt,raw,folder):
             row["current_probe"]=True
         if task.get("survey_probe"):
             row["survey_probe"]=True
+        if "atlas_probe" in task:
+            row["atlas_probe"]=task["atlas_probe"]
         if "validation_probe" in task:
             row["validation_probe"]=task["validation_probe"]
         if "hardware_probe" in task:

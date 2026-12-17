@@ -1,3 +1,9 @@
+# Case B · P0.8 and P0.9 design-space campaign
+
+Run `run_p09.ps1` once for both stages. The [696-call protocol](P09.md)
+includes 48 independent P0.8 checks and 648 P0.9 evaluations. Checkpoints
+216, 504 and 648 are cumulative within P0.9. No optimizer is started.
+
 # Case B · P0.8 held-out geometry and DEP exposure
 
 See [P0.7 findings, P0.8 protocol and Windows instructions](P08.md).

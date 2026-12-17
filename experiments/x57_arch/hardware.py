@@ -79,10 +79,28 @@ def survey_model(point):
     return _size(point, None, "joint")
 
 
-def _size(point, anchor, mode):
+def atlas_model(point, variant):
+    """P0.9 auxiliary variants retain the P0.6 diameter, RPM and sizing reference."""
+    c, d = point["continuous"], point["discrete"]
+    count, spread, total = ATLAS_LIFT[variant]
+    require(d["prop_layout"] == domain.DUAL and d["lift_count"] == count and d["lift_blades"] == 5
+            and c["lift_diameter"] == SPEC["reference_diameter_m"] and c["lift_rpm"] == 5200.
+            and c["lift_spread"] == spread and c["depart_command"] == .93 and c["climb_command"] == .94,
+            "Outside P0.9 auxiliary hardware")
+    return _size(point, None, "joint", total)
+
+
+# Number of auxiliary propulsors, spread and total design thrust (N).
+ATLAS_LIFT = {"ref": (4, .97, 630.), "small": (4, .97, 630.), "large": (4, .97, 630.),
+              "light": (4, .97, 420.), "light_small": (4, .97, 420.),
+              "eight": (8, .97, 630.), "inboard": (4, .78, 630.)}
+
+
+def _size(point, anchor, mode, total=None):
     matched, revised = MODES[mode]
     c, n = point["continuous"], point["discrete"]["lift_count"]
-    total = SPEC["matched_total_N"] if matched else SPEC["reference_N"]*n
+    if total is None:
+        total = SPEC["matched_total_N"] if matched else SPEC["reference_N"]*n
     power = power_estimate(total/n)
     torque = power/(c["lift_rpm"]*math.pi/30)
     factor = SPEC["sizing_factor"]*max(torque/SPEC["motor_Nm"], power/SPEC["motor_W"]) if revised else 1.
@@ -104,10 +122,15 @@ def installation(nominal, point, spec):
 
 
 def task_for(task, i):
-    limit = 36 if task.get("survey_probe") else len(CELLS)
+    limit = 648 if "atlas_probe" in task else 36 if task.get("survey_probe") else len(CELLS)
     require(1 <= i <= limit and task["mode"] == "arch_B" and task["key"] == f"0/shared/{i:03d}",
             "Wrong hardware task")
-    spec = survey_model(task["point"]) if task.get("survey_probe") else model(task["point"], i)
+    if "atlas_probe" in task:
+        require(task.get("survey_probe") and task["atlas_probe"]["layout"] == domain.DUAL,
+                "Invalid atlas request")
+        spec = atlas_model(task["point"], task["atlas_probe"]["variant"])
+    else:
+        spec = survey_model(task["point"]) if task.get("survey_probe") else model(task["point"], i)
     return dict(task, current_probe=True, hardware_probe=spec,
                 installed=installation(task["installed"], task["point"], spec))
 
@@ -169,7 +192,10 @@ def cell(row, point, anchor, mode):
                     nacelle_m=None, predicted_W=SPEC["reference_W"], screen_W=SPEC["motor_W"],
                     screen_Nm=SPEC["motor_Nm"])
     else:
-        spec = survey_model(x) if row.get("survey_probe") else model(x, row["evaluation"])
+        if "atlas_probe" in row:
+            spec = atlas_model(x, row["atlas_probe"]["variant"])
+        else:
+            spec = survey_model(x) if row.get("survey_probe") else model(x, row["evaluation"])
         require(spec == row["hardware_probe"] and spec["mode"] == mode and spec["anchor"] == anchor,
                 "Changed hardware treatment")
     require(math.isclose(hw["mass"]["lift"]["motor_kg"], n*spec["motor_each_kg"])

@@ -5,7 +5,7 @@ from pathlib import Path
 ENTRY=Path(__file__).resolve()
 sys.path.insert(0,str(ENTRY.parents[2]))
 from experiments.x57_case_b_formal import run as core
-from experiments.x57_arch import physics, analysis, recheck, allocation, cost, nacelle, current, hardware, survey, validation
+from experiments.x57_arch import physics, analysis, recheck, allocation, cost, nacelle, current, hardware, survey, validation, atlas
 from experiments.x57_arch.domain import Problem, LAYOUTS, ASSUMPTIONS, expected, roster, TC
 from experiments.x57_arch.policies import ARMS, EXTERNAL, validate, record, serve
 from experiments.x57_case_b_formal.results import table
@@ -70,6 +70,8 @@ def plan_for(p,code,stage,workers):
         plan.update(seeds=[0],initial=0,total_budget=12,expected_calls=12,checkpoints=[12],
                     rosters={"0":dict(points=points)},units="Wh",direction="diagnostic")
         plan[stage]=cost.SPEC if stage=="cost" else nacelle.SPEC
+    elif stage=="atlas":
+        atlas.build(plan,p,probes(p)[3:6])
     elif stage=="validation":
         points=validation.matrix(plan,p,probes(p)[3:6])
         plan.update(seeds=[0],initial=0,total_budget=len(points),expected_calls=len(points),
@@ -99,6 +101,8 @@ def plan_for(p,code,stage,workers):
     for s,data in plan["rosters"].items():
         keys=[p.request(dict(candidate=c),code,int(s),"shared",i)["candidate_id"]
               for i,c in enumerate(data["points"],1)]
+        if stage=="atlas":
+            keys=[slot["physical_id"] for slot in plan["slots"]]
         if stage=="validation":
             keys=[(key,validation.variant(i)) for i,key in enumerate(keys,1)]
         if stage=="cost":
@@ -142,6 +146,8 @@ def request_for(p,plan,s,arm,i,pick):
     task=p.request(pick,plan["code"],s,arm,i)
     if plan["stage"]=="allocation":
         task["allocation_probe"]=True
+    elif plan["stage"]=="atlas":
+        task=atlas.task_for(task,plan,i)
     elif plan["stage"]=="validation":
         task=validation.task_for(task,i)
     elif plan["stage"]=="survey":
@@ -369,7 +375,7 @@ class Campaign(core.Campaign):
                          direct_source=self.comparison.name,unit=self.plan["units"]),rows,files)
 
     def run(self,stop):
-        if self.stage not in ("qualify","allocation","cost","nacelle","current","hardware","survey","validation"):
+        if self.stage not in ("qualify","allocation","cost","nacelle","current","hardware","survey","validation","atlas"):
             target=len(SEEDS)*((INITIAL if self.stage=="ablation" else 0)+len(self.arms)*(stop-INITIAL))
             self.total=max(target,self.before)
             print("Stage target",target,"through",stop,"of",END,flush=True)
@@ -394,6 +400,8 @@ class Campaign(core.Campaign):
             report,files=cost.summarize(self.source_rows,rows)
             self.save(12,report,rows,{**files,**recheck.diagnostics(rows)})
             print("Complete mass/drag blocks:",report["complete_blocks"],"/ 4",flush=True)
+        elif self.stage=="atlas":
+            atlas.launch(self,verified,core.pin)
         elif self.stage=="validation":
             n=len(validation.SLOTS)
             validation.check_lock(self.plan)
@@ -459,7 +467,7 @@ def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--workers",type=int,choices=range(1,13),default=12)
     parser.add_argument("--case",choices=("A","B"),default="B")
-    parser.add_argument("--stage",choices=("qualify","allocation","cost","nacelle","current","hardware","survey","validation","ablation","external"),default="qualify")
+    parser.add_argument("--stage",choices=("qualify","allocation","cost","nacelle","current","hardware","survey","validation","atlas","ablation","external"),default="qualify")
     parser.add_argument("--until",type=int,choices=NODES,default=64)
     parser.add_argument("--prepare-only",action="store_true")
     parser.add_argument("--no-push",action="store_true")
@@ -499,7 +507,7 @@ def main():
         print("VERIFIED_X57_ARCH_PLAN",plan["expected_calls"],flush=True)
         if args.prepare_only:
             return
-        if args.stage not in ("qualify","allocation","cost","nacelle","current","hardware","survey","validation"):
+        if args.stage not in ("qualify","allocation","cost","nacelle","current","hardware","survey","validation","atlas"):
             name=out.name.replace("-"+args.stage+"-","-qualify-")
             gate=base.read(out.parent/name/(name+"-n12")/"report.json")
             require(gate["code"]==code and gate["qualified"],"Physical qualification missing")
