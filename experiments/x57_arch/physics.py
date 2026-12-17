@@ -7,6 +7,7 @@ import sys
 import traceback
 import numpy as np
 
+from . import hardware
 from .domain import DUAL, ASSUMPTIONS, installed, layout, mass, project, sizing, stations, stopped_area
 
 require=mass.require
@@ -78,7 +79,8 @@ def append_auxiliary(evaluator,config,template,aux,task):
         r.hub_radius=float(ref.rotor.hub_radius)*scale
         r.number_of_blades=int(d["lift_blades"])
         r.cruise.design_angular_velocity=c["lift_rpm"]*evaluator.Units.rpm
-        r.cruise.design_thrust=ASSUMPTIONS["auxiliary_thrust_N"]
+        probe=task.get("hardware_probe",{})
+        r.cruise.design_thrust=probe.get("each_N",ASSUMPTIONS["auxiliary_thrust_N"])
         r.cruise.design_altitude=ASSUMPTIONS["auxiliary_design_altitude_m"]
         r.cruise.design_freestream_velocity=ASSUMPTIONS["auxiliary_design_speed_mps"]
         r.cruise.design_power=None
@@ -88,6 +90,8 @@ def append_auxiliary(evaluator,config,template,aux,task):
         for s in p.nacelle.segments:
             s.width*=scale
             s.height*=scale
+        if probe.get("revised"):
+            hardware.resize(p.nacelle,probe["nacelle_m"])
         evaluator.design_electric_rotor(p)
         net.propulsors.append(p)
     plan=config._lsbo_propulsion_layout
@@ -162,6 +166,8 @@ def schedule(nexus,task,diagnostics,audit):
     from problems.x57.dep_groups import SEGMENTS
     mission=nexus.missions.base_mission
     folded=stopped_area(task["point"])*task.get("cost_probe",{}).get("retain_drag",1)
+    if "hardware_probe" in task:
+        folded=task["hardware_probe"]["folded_m2"]
     original=mission.process.initialize.energy
     c=task["point"]["continuous"]
     @diagnosed
@@ -204,6 +210,14 @@ def schedule(nexus,task,diagnostics,audit):
             rotor=energy.converters[p.rotor.tag]
             esc=energy.modulators[p.electronic_speed_controller.tag]
             drives.append(drive_row(p,energy,cmd))
+            if "hardware_probe" in task and cmd:
+                power=np.asarray(rotor.power,dtype=float).reshape(-1)
+                omega=np.asarray(rotor.omega,dtype=float).reshape(-1)
+                require(power.size==omega.size and np.min(omega)>0 and
+                        np.isfinite(power+omega).all(),"Invalid shaft history")
+                drives[-1].update(peak_W=float(power.max()),peak_Nm=float((power/omega).max()))
+            elif "hardware_probe" in task:
+                drives[-1].update(peak_W=0.,peak_Nm=0.)
             if not cmd:
                 require(all(np.allclose(v,0.) for v in (rotor.power,rotor.omega,rotor.thrust,esc.inputs.power)),
                         "Stopped propulsor generating thrust or consuming power")
@@ -217,7 +231,7 @@ def schedule(nexus,task,diagnostics,audit):
         require(np.allclose(drag,cda/area),"Stopped drag not in trim")
         audit["phases"].append(dict(segment=seg.tag,command=cmd,drives=drives,mean_auxiliary_W=float(np.mean(sum(powers))),
                                     residual_CdA_m2=cda))
-        if "nacelle_probe" in task:
+        if "nacelle_probe" in task or "hardware_probe" in task:
             from .nacelle import observe
             audit["phases"][-1]["aero"]=observe(seg,task)
     for seg in mission.segments.values():
@@ -230,7 +244,7 @@ def install(task,audit):
     point=task["point"]
     settings=task["config"]["geometry"]
     require(project(point)==(task["candidate"],task["payload_kg"]) and stations(point)==task["stations"]
-            and installed(point,settings)==task["installed"],"Changed installed hardware")
+            and hardware.check_task(task,installed(point,settings))==task["installed"],"Changed installed hardware")
     plan,aux,checks=layout(point,settings)
     require(checks==task["precheck"] and max(checks.values())<=0,"Worker clearance mismatch")
     # Only nominal 65-215 needs an additional t/c value beyond the v49 0.14 endpoint.

@@ -44,6 +44,8 @@ def validate(task,raw,audit,constraints,checks):
                     "Power sum mismatch")
             power,drag=r["mean_auxiliary_W"],r["residual_CdA_m2"]
             valid_drag=drag>0
+            if "hardware_probe" in task:
+                valid_drag=math.isclose(drag,task["hardware_probe"]["folded_m2"],rel_tol=0.,abs_tol=1e-10)
             if "cost_probe" in task:
                 expected_drag=stopped_area(task["point"])*task["cost_probe"]["retain_drag"]
                 valid_drag=math.isclose(drag,expected_drag,rel_tol=0.,abs_tol=1e-10)
@@ -64,6 +66,8 @@ def record(task,proposal,receipt,raw,folder):
     row.update(candidate=task["point"],hardware=receipt["hardware"])
     if task.get("current_probe"):
         row.update(current_probe=True,diagnostic_only=True,score=None)
+        if "hardware_probe" in task:
+            row["hardware_probe"]=task["hardware_probe"]
         row["feedback"]["optimization_loss"]=None
         return row
     if "cost_probe" in task:

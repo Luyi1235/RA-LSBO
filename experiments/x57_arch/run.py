@@ -5,7 +5,7 @@ from pathlib import Path
 ENTRY=Path(__file__).resolve()
 sys.path.insert(0,str(ENTRY.parents[2]))
 from experiments.x57_case_b_formal import run as core
-from experiments.x57_arch import physics, analysis, recheck, allocation, cost, nacelle, current
+from experiments.x57_arch import physics, analysis, recheck, allocation, cost, nacelle, current, hardware
 from experiments.x57_arch.domain import Problem, LAYOUTS, ASSUMPTIONS, expected, roster, TC
 from experiments.x57_arch.policies import ARMS, EXTERNAL, validate, record, serve
 from experiments.x57_case_b_formal.results import table
@@ -68,10 +68,13 @@ def plan_for(p,code,stage,workers):
         plan.update(seeds=[0],initial=0,total_budget=12,expected_calls=12,checkpoints=[12],
                     rosters={"0":dict(points=points)},units="Wh",direction="diagnostic")
         plan[stage]=cost.SPEC if stage=="cost" else nacelle.SPEC
-    elif stage=="current":
-        points=current.matrix(p,probes(p)[5])
+    elif stage in ("current","hardware"):
+        points=(current.matrix(p,probes(p)[5]) if stage=="current"
+                else hardware.matrix(plan,p,probes(p)[5]))
         plan.update(seeds=[0],initial=0,total_budget=12,expected_calls=12,checkpoints=[12],
                     rosters={"0":dict(points=points)},current=current.SPEC,units="Wh",direction="diagnostic")
+        if stage=="hardware":
+            plan["hardware"]=hardware.SPEC
     elif stage=="allocation":
         points=allocation.matrix(p,probes(p)[5])
         plan.update(seeds=[0],initial=0,total_budget=12,expected_calls=12,checkpoints=[12],
@@ -89,6 +92,9 @@ def plan_for(p,code,stage,workers):
         if stage=="nacelle":
             require(len(keys)==len(nacelle.CELLS),"Unexpected probe count")
             keys=[(key,name) for key,(_,name) in zip(keys,nacelle.CELLS)]
+        if stage=="hardware":
+            require(len(keys)==len(hardware.CELLS),"Hardware matrix size")
+            keys=[(key,mode) for key,(_,mode) in zip(keys,hardware.CELLS)]
         require(len(keys)==len(set(keys)),"Repeated design in roster")
     return plan
 
@@ -122,6 +128,8 @@ def request_for(p,plan,s,arm,i,pick):
     task=p.request(pick,plan["code"],s,arm,i)
     if plan["stage"]=="allocation":
         task["allocation_probe"]=True
+    elif plan["stage"]=="hardware":
+        task=hardware.task_for(task,i)
     elif plan["stage"]=="current":
         task["current_probe"]=True
     elif plan["stage"]=="cost":
@@ -343,7 +351,7 @@ class Campaign(core.Campaign):
                          direct_source=self.comparison.name,unit=self.plan["units"]),rows,files)
 
     def run(self,stop):
-        if self.stage not in ("qualify","allocation","cost","nacelle","current"):
+        if self.stage not in ("qualify","allocation","cost","nacelle","current","hardware"):
             target=len(SEEDS)*((INITIAL if self.stage=="ablation" else 0)+len(self.arms)*(stop-INITIAL))
             self.total=max(target,self.before)
             print("Stage target",target,"through",stop,"of",END,flush=True)
@@ -368,6 +376,14 @@ class Campaign(core.Campaign):
             report,files=cost.summarize(self.source_rows,rows)
             self.save(12,report,rows,{**files,**recheck.diagnostics(rows)})
             print("Complete mass/drag blocks:",report["complete_blocks"],"/ 4",flush=True)
+        elif self.stage=="hardware":
+            require(set(self.source_rows)==set(hardware.ANCHORS),"Missing P0.5 controls")
+            self.jobs([(f"hardware/{i}",self.init_point,(0,i)) for i in range(1,13)])
+            rows=[verified(self.out,self.p,self.plan,0,"shared",i) for i in range(1,13)]
+            report,files=hardware.summarize(self.source_rows,rows)
+            self.save(12,report,rows,{**files,**recheck.diagnostics(rows)})
+            print("P0.6 completed",report["completed"],"of 12. Status",report["statuses"],flush=True)
+            require(not report["errors"],"Current diagnostic needs review")
         elif self.stage=="current":
             self.jobs([(f"current/{i}",self.init_point,(0,i)) for i in range(1,13)])
             rows=[verified(self.out,self.p,self.plan,0,"shared",i) for i in range(1,13)]
@@ -408,7 +424,7 @@ def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--workers",type=int,choices=range(1,13),default=12)
     parser.add_argument("--case",choices=("A","B"),default="B")
-    parser.add_argument("--stage",choices=("qualify","allocation","cost","nacelle","current","ablation","external"),default="qualify")
+    parser.add_argument("--stage",choices=("qualify","allocation","cost","nacelle","current","hardware","ablation","external"),default="qualify")
     parser.add_argument("--until",type=int,choices=NODES,default=64)
     parser.add_argument("--prepare-only",action="store_true")
     parser.add_argument("--no-push",action="store_true")
@@ -425,6 +441,9 @@ def main():
         p=Problem(base.PHYSICAL,out/"unused",args.case)
         plan=plan_for(p,code,args.stage,args.workers)
         reused=None
+        if args.stage=="hardware":
+            reused=hardware.controls(plan,p,hardware.load(core.HOME))
+            print("P0.5 verified. Reuse 4 controls. 12 new hardware calls.",flush=True)
         if args.stage=="nacelle":
             reused=nacelle.controls(plan,p,cost.load(core.HOME),nacelle.load(core.HOME))
             print("P0.2 and P0.3 verified. Reuse 8 controls. 12 new nacelle calls.",flush=True)
@@ -438,7 +457,7 @@ def main():
         print("VERIFIED_X57_ARCH_PLAN",plan["expected_calls"],flush=True)
         if args.prepare_only:
             return
-        if args.stage not in ("qualify","allocation","cost","nacelle","current"):
+        if args.stage not in ("qualify","allocation","cost","nacelle","current","hardware"):
             name=out.name.replace("-"+args.stage+"-","-qualify-")
             gate=base.read(out.parent/name/(name+"-n12")/"report.json")
             require(gate["code"]==code and gate["qualified"],"Physical qualification missing")

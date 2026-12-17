@@ -1,3 +1,9 @@
+# Case B · P0.6 total auxiliary thrust and installation sensitivity
+
+See [P0.5 findings, P0.6 protocol and Windows instructions](P06.md).
+Use `run_p06.ps1` or `--case B --stage hardware --workers 12` to run 12
+missions paired with four archived controls. Earlier stages follow below.
+
 # Case B · P0.5 independent auxiliary current diagnostic
 
 See [P0.4 results, P0.5 protocol and Windows instructions](P05.md).
