@@ -5,7 +5,7 @@ from pathlib import Path
 ENTRY=Path(__file__).resolve()
 sys.path.insert(0,str(ENTRY.parents[2]))
 from experiments.x57_case_b_formal import run as core
-from experiments.x57_arch import physics, analysis, recheck, allocation, cost, nacelle, current, hardware, survey
+from experiments.x57_arch import physics, analysis, recheck, allocation, cost, nacelle, current, hardware, survey, validation
 from experiments.x57_arch.domain import Problem, LAYOUTS, ASSUMPTIONS, expected, roster, TC
 from experiments.x57_arch.policies import ARMS, EXTERNAL, validate, record, serve
 from experiments.x57_case_b_formal.results import table
@@ -70,6 +70,11 @@ def plan_for(p,code,stage,workers):
         plan.update(seeds=[0],initial=0,total_budget=12,expected_calls=12,checkpoints=[12],
                     rosters={"0":dict(points=points)},units="Wh",direction="diagnostic")
         plan[stage]=cost.SPEC if stage=="cost" else nacelle.SPEC
+    elif stage=="validation":
+        points=validation.matrix(plan,p,probes(p)[3:6])
+        plan.update(seeds=[0],initial=0,total_budget=len(points),expected_calls=len(points),
+                    checkpoints=[len(points)],rosters={"0":dict(points=points)},
+                    validation=validation.SPEC,direction="diagnostic")
     elif stage=="survey":
         points=survey.matrix(plan,p,probes(p)[3:6])
         plan.update(seeds=[0],initial=0,total_budget=len(points),expected_calls=len(survey.FRESH),
@@ -94,6 +99,8 @@ def plan_for(p,code,stage,workers):
     for s,data in plan["rosters"].items():
         keys=[p.request(dict(candidate=c),code,int(s),"shared",i)["candidate_id"]
               for i,c in enumerate(data["points"],1)]
+        if stage=="validation":
+            keys=[(key,validation.variant(i)) for i,key in enumerate(keys,1)]
         if stage=="cost":
             keys=[(key,m,d) for key,(_,m,d) in zip(keys,cost.CELLS)]
         if stage=="nacelle":
@@ -135,6 +142,8 @@ def request_for(p,plan,s,arm,i,pick):
     task=p.request(pick,plan["code"],s,arm,i)
     if plan["stage"]=="allocation":
         task["allocation_probe"]=True
+    elif plan["stage"]=="validation":
+        task=validation.task_for(task,i)
     elif plan["stage"]=="survey":
         task=survey.task_for(task,i)
     elif plan["stage"]=="hardware":
@@ -360,7 +369,7 @@ class Campaign(core.Campaign):
                          direct_source=self.comparison.name,unit=self.plan["units"]),rows,files)
 
     def run(self,stop):
-        if self.stage not in ("qualify","allocation","cost","nacelle","current","hardware","survey"):
+        if self.stage not in ("qualify","allocation","cost","nacelle","current","hardware","survey","validation"):
             target=len(SEEDS)*((INITIAL if self.stage=="ablation" else 0)+len(self.arms)*(stop-INITIAL))
             self.total=max(target,self.before)
             print("Stage target",target,"through",stop,"of",END,flush=True)
@@ -385,6 +394,15 @@ class Campaign(core.Campaign):
             report,files=cost.summarize(self.source_rows,rows)
             self.save(12,report,rows,{**files,**recheck.diagnostics(rows)})
             print("Complete mass/drag blocks:",report["complete_blocks"],"/ 4",flush=True)
+        elif self.stage=="validation":
+            n=len(validation.SLOTS)
+            validation.check_lock(self.plan)
+            self.jobs([(f"validation/{i}",self.init_point,(0,i)) for i in range(1,n+1)])
+            rows=[verified(self.out,self.p,self.plan,0,"shared",i) for i in range(1,n+1)]
+            report,files=validation.summarize(self.plan,self.p,rows)
+            self.save(n,report,rows,{**files,**recheck.diagnostics(rows)})
+            print("P0.8 validation",report["families"],report["gate_results"],flush=True)
+            require(not report["errors"],"Inspect validation diagnostics")
         elif self.stage=="survey":
             require(set(self.source_rows)==set(survey.REUSE),"Missing P0.6 controls")
             self.jobs([(f"survey/{i}",self.init_point,(0,i)) for i in survey.FRESH])
@@ -441,7 +459,7 @@ def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--workers",type=int,choices=range(1,13),default=12)
     parser.add_argument("--case",choices=("A","B"),default="B")
-    parser.add_argument("--stage",choices=("qualify","allocation","cost","nacelle","current","hardware","survey","ablation","external"),default="qualify")
+    parser.add_argument("--stage",choices=("qualify","allocation","cost","nacelle","current","hardware","survey","validation","ablation","external"),default="qualify")
     parser.add_argument("--until",type=int,choices=NODES,default=64)
     parser.add_argument("--prepare-only",action="store_true")
     parser.add_argument("--no-push",action="store_true")
@@ -458,6 +476,10 @@ def main():
         p=Problem(base.PHYSICAL,out/"unused",args.case)
         plan=plan_for(p,code,args.stage,args.workers)
         reused=None
+        if args.stage=="validation":
+            old=plan_for(p,validation.CODE,"survey",12)
+            validation.attach(plan,p,old,survey.load(core.HOME),validation.load(core.HOME))
+            print("P0.7 predictions locked. 36 nominal and 12 exposure calls.",flush=True)
         if args.stage=="survey":
             reused=survey.controls(plan,p,survey.load(core.HOME))
             print("P0.6 verified. Reuse 2 controls. 34 new calls in 12 matched blocks.",flush=True)
@@ -477,7 +499,7 @@ def main():
         print("VERIFIED_X57_ARCH_PLAN",plan["expected_calls"],flush=True)
         if args.prepare_only:
             return
-        if args.stage not in ("qualify","allocation","cost","nacelle","current","hardware","survey"):
+        if args.stage not in ("qualify","allocation","cost","nacelle","current","hardware","survey","validation"):
             name=out.name.replace("-"+args.stage+"-","-qualify-")
             gate=base.read(out.parent/name/(name+"-n12")/"report.json")
             require(gate["code"]==code and gate["qualified"],"Physical qualification missing")

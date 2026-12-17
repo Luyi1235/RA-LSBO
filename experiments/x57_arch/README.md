@@ -1,3 +1,10 @@
+# Case B · P0.8 held-out geometry and DEP exposure
+
+See [P0.7 findings, P0.8 protocol and Windows instructions](P08.md).
+Use `run_p08.ps1` or `--case B --stage validation --workers 12`.
+This stage freezes the transfer models before 36 nominal missions and
+12 separate DEP exposure controls. All responses remain diagnostic.
+
 # Case B · P0.7 matched layout survey
 
 See [P0.6 results, P0.7 protocol and Windows instructions](P07.md).

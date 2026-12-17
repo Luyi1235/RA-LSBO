@@ -43,14 +43,14 @@ def load(home):
                                     "cat-file", "blob", SOURCE+":results/"+FOLDER+"/calls.jsonl.gz"])
 
 
-def matrix(plan, p, templates):
+def matrix(plan, p, templates, *, slots=SLOTS, blocks=BLOCKS):
     require(p.case == "B" and plan["stage"] == "survey" and
             digest({k: plan[k] for k in ("config", "assumptions", "section_tc", "variables")}) == SETTINGS,
             "Wrong Case B physics or design variables")
     points = []
-    for block, family in SLOTS:
+    for block, family in slots:
         x = deepcopy(templates[LAYOUTS.index(family)])
-        x["continuous"].update(BLOCKS[block-1])
+        x["continuous"].update(blocks[block-1])
         if family == domain.DUAL:
             x["discrete"]["lift_count"] = 4
             x["continuous"]["lift_diameter"] = .48
@@ -134,9 +134,9 @@ def margin(grids, mode):
     return 31.4-max(v[mode]["stall_mps"] for v in grids)
 
 
-def measure(r):
+def measure(r, *, slots=SLOTS, blocks=BLOCKS, source=None):
     i = r["evaluation"]
-    block, family = SLOTS[i-1]
+    block, family = slots[i-1]
     f, m = r["feedback"], r["worker_result"]["metrics"]
     require(r["diagnostic_only"] and r["score"] is None and f["optimization_loss"] is None
             and (i in REUSE or r.get("survey_probe")), "Unexpected survey scoring")
@@ -168,8 +168,8 @@ def measure(r):
     require((f["objective_Wh"] is not None) == done and (r["kg_per_kWh"] is not None) == done,
             "Censored response has a score or completed response is missing")
     common = allocation.decision(grids, "common")
-    data = dict(i=i, block=block, layout=family, source="P0.6" if i in REUSE else "P0.7",
-                candidate_id=r["candidate_id"], **BLOCKS[block-1], outcome=f["outcome"],
+    data = dict(i=i, block=block, layout=family, source=source or ("P0.6" if i in REUSE else "P0.7"),
+                candidate_id=r["candidate_id"], **blocks[block-1], outcome=f["outcome"],
                 official_usable=f["usable"], mode=mode, status=status, reason=raw.get("reason"),
                 common=common, common_margin_mps=margin(grids, "common"),
                 common_screen=bool(eligible and common == "pass"),
@@ -232,7 +232,7 @@ def summarize(plan, p, controls, rows):
     require(set(controls) == set(REUSE) and [r["evaluation"] for r in rows] == FRESH,
             "Missing, duplicated or reordered flights")
     combined = {**controls, **{r["evaluation"]: r for r in rows}}
-    cells, grids, edges, pairs = [], [], [], []
+    cells, grids, edges = [], [], []
     for i, x in enumerate(plan["rosters"]["0"]["points"], 1):
         r = combined[i]
         t = task_for(p.request(dict(candidate=x), plan["code"], 0, "shared", i), i)
@@ -244,7 +244,19 @@ def summarize(plan, p, controls, rows):
         grids.extend(detail)
         edges.extend(dict(i=i, layout=data["layout"], block=data["block"], **v) for v in analysis.edges(p, x))
     require(len(cells) == len(SLOTS) == len({r["candidate_id"] for r in cells}), "Survey roster changed")
-    for block, b in enumerate(BLOCKS, 1):
+    families, pairs = describe(cells, BLOCKS)
+    stats, folds = transfer(cells)
+    report = dict(diagnostic_only=True, source=SOURCE, reused_calls=len(controls), designs=len(cells),
+                  errors=[v["i"] for v in cells if v["status"] in ("missing", "error")],
+                  families=families, transfer=stats, motor_thermal_rating_validated=False)
+    return report, {"matrix.csv": cells, "grids.csv": grids, "pairs.csv": pairs,
+                    "families.csv": families, "boundary.csv": edges, "transfer.csv": stats,
+                    "folds.csv": folds}
+
+
+def describe(cells, blocks):
+    pairs = []
+    for block, b in enumerate(blocks, 1):
         subset = [v for v in cells if v["block"] == block]
         require([v["layout"] for v in subset] == list(LAYOUTS), "Incomplete matched block")
         for left, right in combinations(subset, 2):
@@ -254,7 +266,7 @@ def summarize(plan, p, controls, rows):
                                  ("stored_Wh", "terminal_Wh", "final_soc", "margin_mps", "screen_kg_per_kWh")}))
     families = []
     for family in LAYOUTS:
-        for payload in sorted({b["payload_kg"] for b in BLOCKS}):
+        for payload in sorted({b["payload_kg"] for b in blocks}):
             subset = [v for v in cells if v["layout"] == family and v["payload_kg"] == payload]
             valid = [v for v in subset if v["screened"]]
             best = max(valid, key=lambda v: v["screen_kg_per_kWh"], default={})
@@ -266,10 +278,4 @@ def summarize(plan, p, controls, rows):
                                  sensitive=sum(v["verdict"] == "grid_sensitive" for v in subset),
                                  quarantined=sum(v["quarantined"] for v in subset),
                                  energy_stops=sum(v["outcome"] == "engineering_energy_stop" for v in subset)))
-    stats, folds = transfer(cells)
-    report = dict(diagnostic_only=True, source=SOURCE, reused_calls=len(controls), designs=len(cells),
-                  errors=[v["i"] for v in cells if v["status"] in ("missing", "error")],
-                  families=families, transfer=stats, motor_thermal_rating_validated=False)
-    return report, {"matrix.csv": cells, "grids.csv": grids, "pairs.csv": pairs,
-                    "families.csv": families, "boundary.csv": edges, "transfer.csv": stats,
-                    "folds.csv": folds}
+    return families, pairs
