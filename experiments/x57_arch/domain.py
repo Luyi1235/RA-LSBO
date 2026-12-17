@@ -14,7 +14,8 @@ TIP, DEP, DUAL = LAYOUTS = ("wingtip", "leading_edge_distributed", "tip_plus_lif
 TC = {"NACA_63_412": .12, "NACA_4412": .12, "NACA_23012": .12, "Clark_Y": .11707, "NACA_65_215": .15}
 LIFT = ("lift_diameter", "lift_spread", "lift_rpm", "depart_command", "climb_command")
 # Preliminary sensitivity assumptions only. These are not measured aircraft masses.
-ASSUMPTIONS = dict(reference_main_motor_kg=20., main_hardware_kg=3., main_prop_kg=5.,
+ASSUMPTIONS = dict(auxiliary_control="motor_nominal_voltage_fraction_v1",
+                   reference_main_motor_kg=20., main_hardware_kg=3., main_prop_kg=5.,
                    auxiliary_motor_kg=2.34, auxiliary_hardware_kg=1.25, auxiliary_prop_kg=.65,
                    cable_kg_per_m=.12, auxiliary_reference_m=.58, folded_cda_per_disk=.006,
                    auxiliary_design_speed_mps=50., auxiliary_thrust_N=105.,

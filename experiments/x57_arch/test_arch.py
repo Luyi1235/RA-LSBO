@@ -12,9 +12,9 @@ import xml.etree.ElementTree as ET
 import numpy as np
 
 from experiments.x57_case_c_payload.prepare import FROZEN
-from . import analysis,physics,domain
+from . import analysis,physics,domain,recheck
 from .run import Problem,Campaign,SEEDS,plan_for,probes,base
-from .policies import fixture
+from .policies import fixture,synthetic_phase
 from ra_lsbo.x57_cold_sampling import risk_coordinates
 from ra_lsbo.budget import digest
 from ra_lsbo.x57_cold_worker import sha256
@@ -109,6 +109,49 @@ class Study(TestCase):
         self.assertGreater(w[1]["wing_kg"],w[0]["wing_kg"])
         self.assertGreater(w[1]["mission_kg"],w[0]["mission_kg"])
 
+    def test_duty(self):
+        source=np.array([[537.6],[500.]])
+        ratios=physics.duty(.93,268.8,source)
+        self.assertAlmostEqual(ratios[0,0],.465)
+        np.testing.assert_allclose(ratios*source,249.984)
+        np.testing.assert_allclose(physics.duty(.94,268.8,source)*source,252.672)
+        np.testing.assert_allclose(physics.duty(0.,268.8,source),0.)
+        for v in (0.,-1.,float("nan"),100.):
+            with self.assertRaises(ValueError):
+                physics.duty(.93,268.8,v)
+        # P0 first rejected DER trial, including the recorded hotel load.
+        first=30+537.6*(2*.5*675.7669746702221+8*.93*23.664894852186908)/.95
+        self.assertAlmostEqual(first,482078.26,places=2)
+
+    def test_auxiliary_control(self):
+        shape=(3,1)
+        p=NS(tag="lift_prop_0",rotor=NS(tag="r"),motor=NS(nominal_voltage=268.8),
+             electronic_speed_controller=NS(tag="esc"))
+        esc=NS(inputs=NS(voltage=np.full(shape,537.6),power=np.full(shape,5200.)),outputs=NS())
+        class Conditions(NS):
+            __setitem__=object.__setattr__
+        rotor=Conditions(omega=np.full(shape,500.))
+        label="lift_prop_0"
+        energy=NS(modulators={"esc":esc},converters={"r":rotor},
+                  propulsors={"main":NS(throttle=np.full(shape,.28)),label:NS()})
+        it=NS(unknowns=NS(network=lambda seg:None),conditions=NS(aerodynamics=lambda seg:None))
+        seg=NS(tag="DER",process=NS(iterate=it),state=NS(conditions=NS(energy=energy)))
+        trace={}
+        physics.apply_controls(seg,NS(propulsors={label:p}),["main"],[label],.93,0.,trace)
+        it.unknowns.network(seg)
+        esc.throttle=energy.propulsors[label].throttle
+        esc.outputs.voltage=esc.throttle*esc.inputs.voltage
+        row=physics.drive_row(p,energy,.93)
+        self.assertAlmostEqual(row["actual_mean_V"],249.984)
+        self.assertAlmostEqual(trace["DER"]["duty"],.465)
+        np.testing.assert_allclose(energy.propulsors["main"].throttle,.28)
+        esc.outputs.voltage*=2
+        with self.assertRaises(ValueError):
+            physics.drive_row(p,energy,.93)
+        physics.apply_controls(seg,NS(propulsors={label:p}),["main"],[label],0.,.01,trace)
+        it.unknowns.network(seg)
+        self.assertEqual(physics.drive_row(p,energy,0.)["input_mean_W"],0.)
+
     def test_command_and_stop(self):
         c=self.pts[2]["continuous"]
         self.assertEqual([physics.phase_command(k,c) for k in ("DER","ICA","cruise","Reserve_Cruise")],
@@ -148,8 +191,7 @@ class Study(TestCase):
                 audit["segments"].append(dict(tag=tag,minimum_kg=m["mission_kg"],maximum_kg=m["mission_kg"]))
                 if aux:
                     cmd=physics.phase_command(tag,point["continuous"])
-                    audit["phases"].append(dict(segment=tag,command=cmd,mean_auxiliary_W=cmd*1000,
-                                                 residual_CdA_m2=0 if cmd else .001))
+                    audit["phases"].append(synthetic_phase(tag,cmd,len(aux)))
             base.write(folder/"mass.json",audit)
             base.write(folder/"started.json",dict(request_hash=digest(task),pid=1,start=clock+"-1"))
             result=validator(task,raw,audit,required,expected[task["design"]])
@@ -200,3 +242,25 @@ class Study(TestCase):
                 self.assertEqual(len(report["paired"]),3 if stage=="ablation" else 4)
                 ET.parse(archive/f"seed-{SEEDS[0]}.svg")
                 self.assertGreater((archive/"boundary.csv").stat().st_size,100)
+
+    def test_four_only(self):
+        plan=plan_for(self.p,"test","qualify",12)
+        with self.assertRaises(ValueError):
+            recheck.attach(plan,self.p,b"corrupted")
+        try:
+            data=recheck.load(Path("D:/RA-LSBO"))
+        except (OSError,recheck.subprocess.CalledProcessError):
+            self.skipTest("P0 results not fetched")
+        prior=recheck.attach(plan,self.p,data)
+        self.assertEqual(plan["expected_calls"],4)
+        with TemporaryDirectory() as temp,patch.object(base,"evaluate",self.simulated_worker()):
+            folder=Path(temp)/"recheck"
+            folder.mkdir()
+            c=Campaign(folder,plan,self.p,None,False)
+            c.source_rows=prior
+            c.qualify()
+            report=base.read(folder/"recheck-n12"/"report.json")
+            self.assertEqual((report["new_calls"],report["reused_calls"]),(4,8))
+            self.assertEqual([i["i"] for i in report["probes"] if i["source"]=="new"],[3,6,9,12])
+            self.assertEqual(len(gzip.open(folder/"recheck-n12"/"calls.jsonl.gz").readlines()),4)
+            self.assertEqual(len((folder/"recheck-n12"/"auxiliary_drives.csv").read_text().splitlines()),353)

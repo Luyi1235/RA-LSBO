@@ -7,6 +7,7 @@ from pathlib import Path
 from .domain import Problem, DUAL, model, expected, mass
 from experiments.x57_case_b_transport.run import validate as original
 from .physics import phase_command
+import math
 from ra_lsbo.budget import digest
 
 require=mass.require
@@ -27,11 +28,25 @@ def validate(task,raw,audit,constraints,checks):
         require([r["segment"] for r in phases]==[s["tag"] for s in audit["segments"]],"Group schedule incomplete")
         for r in phases:
             cmd=phase_command(r["segment"],task["point"]["continuous"])
+            drives=r["drives"]
+            require(len(drives)==d["lift_count"] and len({v["tag"] for v in drives})==len(drives),
+                    "Missing auxiliary drive records")
+            for v in drives:
+                target=cmd*v["nominal_V"]
+                require(v["nominal_V"]>0 and v["dc_min_V"]>0 and v["dc_max_V"]>=v["dc_min_V"] and
+                        0<=v["duty_min"]<=v["duty_max"]<=1 and
+                        math.isclose(v["duty_min"]*v["dc_max_V"],target,abs_tol=1e-6) and
+                        math.isclose(v["duty_max"]*v["dc_min_V"],target,abs_tol=1e-6) and
+                        math.isclose(v["actual_mean_V"],target,abs_tol=1e-6) and
+                        ((v["rpm_mean"]>0 and v["input_mean_W"]>0) if cmd else
+                         v["rpm_mean"]==v["input_mean_W"]==0),"Invalid drive telemetry")
+            require(math.isclose(sum(v["input_mean_W"] for v in drives),r["mean_auxiliary_W"],abs_tol=1e-6),
+                    "Power sum mismatch")
             require(r["command"]==cmd and ((r["mean_auxiliary_W"]>0 and not r["residual_CdA_m2"])
                     if cmd else (r["mean_auxiliary_W"]==0 and r["residual_CdA_m2"]>0)),"Bad group power or drag")
     else:
         require(not phases,"Unexpected lift group")
-    row["hardware"]=dict(phases=phases,sections=audit["realized_sections"],rotors=audit["rotor_centres_m"],
+    row["hardware"]=dict(phases=phases,drive_attempts=audit.get("drive_attempts",{}),sections=audit["realized_sections"],rotors=audit["rotor_centres_m"],
                          mass=task["installed"])
     return row
 
@@ -63,6 +78,14 @@ def policy(p,arm,seed,initial,folder):
     return state
 
 
+def synthetic_phase(tag,cmd,count):
+    drives=[dict(tag=f"lift_prop_{i}",nominal_V=268.8,dc_min_V=537.6,dc_max_V=537.6,
+                 duty_min=cmd/2,duty_max=cmd/2,actual_mean_V=cmd*268.8,rpm_mean=cmd*5200,
+                 input_mean_W=cmd*1000/count) for i in range(count)]
+    return dict(segment=tag,command=cmd,drives=drives,mean_auxiliary_W=cmd*1000,
+                residual_CdA_m2=0. if cmd else .01)
+
+
 def fixture(p,seed,arm,pos,pick,cold):
     from experiments.x57_case_b_formal.check import synthetic
     from .domain import layout
@@ -80,7 +103,7 @@ def fixture(p,seed,arm,pos,pick,cold):
         audit["segments"].append(dict(tag=tag,minimum_kg=m,maximum_kg=m))
         if aux:
             cmd=phase_command(tag,task["point"]["continuous"])
-            audit["phases"].append(dict(segment=tag,command=cmd,mean_auxiliary_W=cmd*1000,residual_CdA_m2=0. if cmd else .01))
+            audit["phases"].append(synthetic_phase(tag,cmd,len(aux)))
     result=validate(task,raw,audit,p.required_constraints,checks)
     result.update(start="0",finish="1",pid=1)
     return record(task,pick,result,raw,"synthetic")

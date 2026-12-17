@@ -1,11 +1,11 @@
-"""X-57 architecture study. PyCharm default is the independent 12-flight hardware gate."""
+"""X-57 architecture study. PyCharm default is a four-flight Case B voltage recheck."""
 import os
 import sys
 from pathlib import Path
 ENTRY=Path(__file__).resolve()
 sys.path.insert(0,str(ENTRY.parents[2]))
 from experiments.x57_case_b_formal import run as core
-from experiments.x57_arch import physics, analysis
+from experiments.x57_arch import physics, analysis, recheck
 from experiments.x57_arch.domain import Problem, LAYOUTS, ASSUMPTIONS, expected, roster, TC
 from experiments.x57_arch.policies import ARMS, EXTERNAL, validate, record, serve
 from experiments.x57_case_b_formal.results import table
@@ -201,13 +201,18 @@ class Campaign(core.Campaign):
                 del self.pending[n]
 
     def qualify(self):
-        self.jobs([(f"probe/{i}",self.init_point,(0,i)) for i in range(1,13)])
-        rows=[verified(self.out,self.p,self.plan,0,"shared",i) for i in range(1,13)]
+        prior=self.plan.get("prior")
+        idx=prior["reexecute"] if prior else list(range(1,13))
+        if prior:
+            require(tuple(idx)==recheck.REDO and len(self.source_rows)==12,"Missing P0 source")
+        self.jobs([(f"probe/{i}",self.init_point,(0,i)) for i in idx])
+        fresh={i:verified(self.out,self.p,self.plan,0,"shared",i) for i in idx}
+        rows=[fresh[i] if i in fresh else self.source_rows[i-1] for i in range(1,13)]
         info=[]
         for r in rows:
             d=r["candidate"]["discrete"]
             f=r["feedback"]
-            info.append(dict(i=r["evaluation"],layout=d["prop_layout"],winglet=d["has_winglet"],
+            info.append(dict(i=r["evaluation"],source="new" if r["evaluation"] in fresh else "P0",layout=d["prop_layout"],winglet=d["has_winglet"],
                              wing_area=r["candidate"]["continuous"]["wing_area"],outcome=f["outcome"],
                              usable=f["usable"],kg_per_kWh=r["kg_per_kWh"],
                              stored_Wh=f["objective_Wh"],stall_g=f["constraints"]["stall_speed"],
@@ -219,7 +224,9 @@ class Campaign(core.Campaign):
                     for r in rows if r["candidate"]["discrete"]["prop_layout"]==k) for k in LAYOUTS}
         profiles=analysis.area_profiles(info,self.p.case)
         self.save(12,dict(complete_by_layout=gate,qualified=all(gate.values()),probes=info,
-                          area_slices=profiles),rows,{"probes.csv":info,"area_slices.csv":profiles})
+                          area_slices=profiles,reused_calls=len(rows)-len(fresh),prior=prior),
+                  list(fresh.values()),{"probes.csv":info,"area_slices.csv":profiles,
+                                        **recheck.diagnostics(rows)})
         print("Completed and resolved by family",gate,flush=True)
         require(all(gate.values()),"See report. At least one architecture needs physical review before optimization.")
 
@@ -347,6 +354,10 @@ def main():
     with locked(out/"coordinator.lock"):
         p=Problem(base.PHYSICAL,out/"unused",args.case)
         plan=plan_for(p,code,args.stage,args.workers)
+        reused=None
+        if args.stage=="qualify" and args.case=="B":
+            reused=recheck.attach(plan,p,recheck.load(core.HOME))
+            print("P0 verified. Reuse 8 controls. Repeat only 003, 006, 009, 012.",flush=True)
         core.pin(out/"plan.json",plan)
         print("VERIFIED_X57_ARCH_PLAN",plan["expected_calls"],flush=True)
         if args.prepare_only:
@@ -360,6 +371,7 @@ def main():
             finished=base.read(out.parent/name/(name+"-n64")/"report.json")
             require(finished["code"]==code and finished["checkpoint"]==64,"Finish ablations first")
         campaign=Campaign(out,plan,p,args.external_python,not args.no_push)
+        campaign.source_rows=reused
         with locked(core.HOME/".x57-formal320.lock"):
             campaign.run(args.until)
 

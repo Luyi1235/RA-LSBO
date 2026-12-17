@@ -103,16 +103,51 @@ def phase_command(tag,c):
     return c["depart_command"] if tag=="DER" else c["climb_command"] if tag=="ICA" else 0.
 
 
-def apply_controls(seg,net,primary,aux,cmd,drag):
+def duty(command,nominal,input_v):
+    """A unit command requests the motor design voltage, not full DC-link voltage."""
+    source=np.asarray(input_v,dtype=float)
+    require(0<=command<=1 and math.isfinite(nominal) and nominal>0 and source.size and
+            np.all(np.isfinite(source)) and np.min(source)>0,"Invalid auxiliary voltage reference")
+    ratio=command*nominal/source
+    require(np.max(ratio)<=1,"Unreachable auxiliary voltage request")
+    return ratio
+
+
+def drive_row(prop,energy,cmd):
+    controller=energy.modulators[prop.electronic_speed_controller.tag]
+    nominal=float(prop.motor.nominal_voltage)
+    source=np.asarray(controller.inputs.voltage,dtype=float)
+    ratios=duty(cmd,nominal,source)
+    require(np.allclose(energy.propulsors[prop.tag].throttle,ratios,rtol=1e-8,atol=1e-9) and
+            np.allclose(controller.throttle,ratios,rtol=1e-8,atol=1e-9) and
+            np.allclose(controller.outputs.voltage,cmd*nominal,rtol=1e-8,atol=1e-8),
+            "Auxiliary voltage tracking mismatch")
+    rotor=energy.converters[prop.rotor.tag]
+    return dict(tag=prop.tag,nominal_V=nominal,dc_min_V=float(source.min()),dc_max_V=float(source.max()),
+                duty_min=float(ratios.min()),duty_max=float(ratios.max()),
+                actual_mean_V=float(np.mean(controller.outputs.voltage)),
+                rpm_mean=float(np.mean(rotor.omega)*30/math.pi),
+                input_mean_W=float(np.mean(controller.inputs.power)))
+
+
+def apply_controls(seg,net,primary,aux,cmd,drag,attempts):
     from problems.x57.dep_groups import add_stopped_drag, set_commands
     old=seg.process.iterate.unknowns.network
     def control(s):
         old(s)
         energy=s.state.conditions.energy
         if cmd:
-            # A prescribed ESC command, not a prescribed share of electrical power.
             for tag in aux:
-                energy.propulsors[tag].throttle=np.full_like(energy.propulsors[primary[0]].throttle,cmd)
+                prop=net.propulsors[tag]
+                source=energy.modulators[prop.electronic_speed_controller.tag].inputs.voltage
+                nominal=float(prop.motor.nominal_voltage)
+                ratios=duty(cmd,nominal,source)
+                template=energy.propulsors[primary[0]].throttle
+                energy.propulsors[tag].throttle=np.broadcast_to(ratios,np.shape(template)).copy()
+                if s.tag not in attempts:
+                    attempts[s.tag]=dict(command=cmd,nominal_V=nominal,input_V=float(np.mean(source)),
+                                         duty=float(np.mean(ratios)),target_V=nominal*cmd,
+                                         scope="first_control_application_before_trim")
         else:
             set_commands(s,primary,aux,dict(state="stopped",throttle_ratio=0.),net.propulsors)
     seg.process.iterate.unknowns.network=control
@@ -150,9 +185,10 @@ def schedule(nexus,task,diagnostics,audit):
             jobs.append((seg,net,main,aux,cmd,drag))
         original(m)
         for args in jobs:
-            apply_controls(*args)
+            apply_controls(*args,audit["drive_attempts"])
     mission.process.initialize.energy=initialize
     diagnostics["propulsion_research"]["phase_policy"]="lift_on_DER_ICA_only"
+    audit["drive_attempts"]={}
     audit["phases"]=[]
     @diagnosed
     def check(seg):
@@ -160,12 +196,13 @@ def schedule(nexus,task,diagnostics,audit):
         net=next(iter(seg.analyses.energy.vehicle.networks.values()))
         cmd=phase_command(seg.tag,c)
         powers=[]
+        drives=[]
         for p in net.propulsors:
             if not p.tag.startswith("lift_prop_"):
                 continue
             rotor=energy.converters[p.rotor.tag]
             esc=energy.modulators[p.electronic_speed_controller.tag]
-            require(np.allclose(energy.propulsors[p.tag].throttle,cmd),"Auxiliary control mismatch")
+            drives.append(drive_row(p,energy,cmd))
             if not cmd:
                 require(all(np.allclose(v,0.) for v in (rotor.power,rotor.omega,rotor.thrust,esc.inputs.power)),
                         "Stopped propulsor generating thrust or consuming power")
@@ -177,7 +214,7 @@ def schedule(nexus,task,diagnostics,audit):
         area=float(seg.analyses.aerodynamics.vehicle.reference_area)
         cda=0. if cmd else len(powers)*math.pi*c["lift_diameter"]**2/4*ASSUMPTIONS["folded_cda_per_disk"]
         require(np.allclose(drag,cda/area),"Stopped drag not in trim")
-        audit["phases"].append(dict(segment=seg.tag,command=cmd,mean_auxiliary_W=float(np.mean(sum(powers))),
+        audit["phases"].append(dict(segment=seg.tag,command=cmd,drives=drives,mean_auxiliary_W=float(np.mean(sum(powers))),
                                     residual_CdA_m2=cda))
     for seg in mission.segments.values():
         seg.process.post_process["arch_group_check"]=check

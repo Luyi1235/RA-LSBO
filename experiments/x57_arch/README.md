@@ -1,4 +1,4 @@
-# X-57 derivative P0 · transport before energy
+# X-57 derivative P0.1 · auxiliary drive voltage qualification
 
 This is a development study. The existing Case A and Case B archives remain independent.
 The new model and the old model do not define interchangeable objective evaluations.
@@ -9,7 +9,12 @@ Use a clean checkout of this commit. Keep the verified physical snapshot at
 `D:\RA-LSBO\x57-qualification-v1-final\physical-base` with the existing Rcaide_vsp environment
 (RCAIDE_LEADS 1.2.1). The external GP methods additionally use the existing x57-baseline-py311
 interpreter, configurable with --external-python. Open this folder's run.py directly in PyCharm.
-A run without arguments only executes the 12 Case B qualification calls.
+A run without arguments executes just the four Case B rechecks at the original positions
+003, 006, 009 and 012. Keep the prior qualification directory under D:\RA-LSBO\runs.
+If it is unavailable, fetch the results/x57-arch-b-qualify-3c5895e559-n12 Git branch into
+the same clone. The script verifies the original compressed ledger SHA256, candidate identities,
+mission settings, hardware and control completion before launch. Missing or mismatched inputs
+stop the study before dispatch. No old dual-family record enters the new qualification table.
 
 From the repository root, issue one command at a time.
 
@@ -53,7 +58,39 @@ Do not clear task directories. Solver logs are under tasks/<seed>/<arm>/<index>/
 
 ## Qualification and interpretation
 
-12 separate evaluations, four per layout at the reference payload. Three winglet-off areas
+12 positions, four per layout at the reference payload. Case B reuses the eight untouched
+controls from 8edf511ed8d3dbbf12ae4e26b1e3136fab55b7bf and charges four new calls.
+Case A still requires 12 fresh calls. The report suffix n12 counts positions.
+The calls.jsonl.gz file and worker peak refer only to the new dispatches.
+Check for VERIFIED_X57_ARCH qualify 12 4 followed by PUBLISHED and inspect the gate in report.json.
+A failed gate is also published. No subsequent stage is launched by qualification.
+
+### Voltage convention
+
+In P0 the auxiliary command was applied directly as ESC duty. In the P0 DER fixture,
+a 0.93 duty on a 537.6 V motor controller input implies 499.968 V across a motor
+designed for 268.8 V. The initial trial can be reconstructed in watts as
+`30 + (537.6/0.95)*(2*0.5*675.7669746702221 + 8*0.93*23.664894852186908)`.
+The archived 482078.26 W was a rejected trial. Only completed, audited segments support
+claims about actual electrical demand.
+
+P0.1 defines the two coordinates as motor design voltage fractions. At each iteration,
+`duty = command * motor.nominal_voltage / esc.inputs.voltage` uses the actual model fields.
+Out-of-range requests fail explicitly. The original default DER and ICA duties therefore
+become 0.465 and 0.470 for this installation. Main throttle is still solved in trim.
+Battery limits, rotor geometry, current unknowns and nonlinear solver settings are unchanged.
+The physical interpretation of the control coordinates has changed. Do not pool dual-family
+observations from P0 with P0.1.
+
+Check segment_trials.csv for first requested settings and solver outcomes. Verify controller
+duty, measured model voltage, rotation speed and electrical draw per auxiliary propulsor in
+auxiliary_drives.csv. A missing phase is unobserved. A recorded stopped phase requires zero
+power and explicit residual drag. The nominal motor voltage is separate from the nominal
+battery pack voltage and the model's DC link voltage.
+
+### Interpreting the matched probes
+
+Three winglet-off areas
 (10.25, 12, 14 square metres) and one winglet-on counterpart at 12. Inspect probes.csv,
 area_slices.csv and the hardware records. The gate requires at least one completed,
 non-quarantined observation per family. This does not imply each family is feasible.
