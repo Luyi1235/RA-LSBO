@@ -217,6 +217,9 @@ def schedule(nexus,task,diagnostics,audit):
         require(np.allclose(drag,cda/area),"Stopped drag not in trim")
         audit["phases"].append(dict(segment=seg.tag,command=cmd,drives=drives,mean_auxiliary_W=float(np.mean(sum(powers))),
                                     residual_CdA_m2=cda))
+        if "nacelle_probe" in task:
+            from .nacelle import observe
+            audit["phases"][-1]["aero"]=observe(seg,task)
     for seg in mission.segments.values():
         seg.process.post_process["arch_group_check"]=check
 

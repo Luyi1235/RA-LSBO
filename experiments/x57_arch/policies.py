@@ -64,6 +64,8 @@ def record(task,proposal,receipt,raw,folder):
     row.update(candidate=task["point"],hardware=receipt["hardware"])
     if "cost_probe" in task:
         row.update(cost_probe=task["cost_probe"],diagnostic_only=True,score=None)
+        if "nacelle_probe" in task:
+            row["nacelle_probe"]=task["nacelle_probe"]
         row["feedback"]["optimization_loss"]=None
         return row
     energy=row["feedback"]["objective_Wh"]

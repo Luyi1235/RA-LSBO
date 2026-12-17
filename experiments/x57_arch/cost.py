@@ -48,7 +48,7 @@ def task_for(task, i):
 
 
 def controls(plan, p, data):
-    require(plan["stage"] == "cost" and plan["case"] == "B" and
+    require(plan["stage"] in ("cost", "nacelle") and plan["case"] == "B" and
             hashlib.sha256(data).hexdigest() == LEDGER, "Wrong P0.2 archive")
     rows = list(map(json.loads, gzip.decompress(data).splitlines()))
     require(len(rows) == 12, "Incomplete P0.2 ledger")

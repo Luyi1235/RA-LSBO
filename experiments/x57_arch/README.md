@@ -1,3 +1,11 @@
+# Case B · P0.4 auxiliary nacelle sensitivity
+
+See [P0.3 results, P0.4 protocol and Windows instructions](P04.md).
+Use `--case B --stage nacelle --workers 12` on this branch. Eight archived controls
+and twelve new flights form twenty diagnostic cells. No BO dispatch or change to
+the official stall screen. The earlier qualification and cost instructions below
+are historical.
+
 # Case B · P0.3 auxiliary mass and folded-rotor drag sensitivity
 
 Use the [P0.3 workstation instructions](P03.md) for this development branch.

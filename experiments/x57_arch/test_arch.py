@@ -172,7 +172,7 @@ class Study(TestCase):
         self.assertIsNone(analysis.area_profiles(data,"B")[0]["middle_strictly_best"])
 
     @staticmethod
-    def simulated_worker():
+    def simulated_worker(enrich=None):
         from experiments.x57_case_b_formal.check import synthetic
         def simulate(parent,task,required,expected,stop,entry,validator):
             folder=parent/task["task"]
@@ -195,6 +195,8 @@ class Study(TestCase):
                     if not cmd and "cost_probe" in task:
                         phase["residual_CdA_m2"]=domain.stopped_area(point)*task["cost_probe"]["retain_drag"]
                     audit["phases"].append(phase)
+            if enrich is not None:
+                enrich(task,audit)
             base.write(folder/"mass.json",audit)
             base.write(folder/"started.json",dict(request_hash=digest(task),pid=1,start=clock+"-1"))
             result=validator(task,raw,audit,required,expected[task["design"]])

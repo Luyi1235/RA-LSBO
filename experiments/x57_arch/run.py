@@ -5,7 +5,7 @@ from pathlib import Path
 ENTRY=Path(__file__).resolve()
 sys.path.insert(0,str(ENTRY.parents[2]))
 from experiments.x57_case_b_formal import run as core
-from experiments.x57_arch import physics, analysis, recheck, allocation, cost
+from experiments.x57_arch import physics, analysis, recheck, allocation, cost, nacelle
 from experiments.x57_arch.domain import Problem, LAYOUTS, ASSUMPTIONS, expected, roster, TC
 from experiments.x57_arch.policies import ARMS, EXTERNAL, validate, record, serve
 from experiments.x57_case_b_formal.results import table
@@ -27,6 +27,8 @@ if __name__=="__main__" and sys.argv[1:2]==["--worker"]:
         physics.install(request,audit)
         if request.get("allocation_probe"):
             allocation.install()
+        if "nacelle_probe" in request:
+            nacelle.install(request)
     base.worker(Path(sys.argv[2]),install=setup)
     raise SystemExit(0)
 if __name__=="__main__" and sys.argv[1:2]==["--service"]:
@@ -59,10 +61,11 @@ def plan_for(p,code,stage,workers):
               seeds=SEEDS,arms=arms,initial=INITIAL,total_budget=END,checkpoints=NODES,
               expected_calls=len(SEEDS)*((INITIAL if stage=="ablation" else 0)+len(arms)*(END-INITIAL)),
               lsbo={f.name:sha256(f) for f in sorted((p.base/"lsbo").glob("*.py"))})
-    if stage=="cost":
+    if stage in ("cost","nacelle"):
         points=cost.matrix(plan,p,probes(p)[5])
         plan.update(seeds=[0],initial=0,total_budget=12,expected_calls=12,checkpoints=[12],
-                    rosters={"0":dict(points=points)},cost=cost.SPEC,units="Wh",direction="diagnostic")
+                    rosters={"0":dict(points=points)},units="Wh",direction="diagnostic")
+        plan[stage]=cost.SPEC if stage=="cost" else nacelle.SPEC
     elif stage=="allocation":
         points=allocation.matrix(p,probes(p)[5])
         plan.update(seeds=[0],initial=0,total_budget=12,expected_calls=12,checkpoints=[12],
@@ -77,6 +80,9 @@ def plan_for(p,code,stage,workers):
               for i,c in enumerate(data["points"],1)]
         if stage=="cost":
             keys=[(key,m,d) for key,(_,m,d) in zip(keys,cost.CELLS)]
+        if stage=="nacelle":
+            require(len(keys)==len(nacelle.CELLS),"Unexpected probe count")
+            keys=[(key,name) for key,(_,name) in zip(keys,nacelle.CELLS)]
         require(len(keys)==len(set(keys)),"Repeated design in roster")
     return plan
 
@@ -112,6 +118,8 @@ def request_for(p,plan,s,arm,i,pick):
         task["allocation_probe"]=True
     elif plan["stage"]=="cost":
         task=cost.task_for(task,i)
+    elif plan["stage"]=="nacelle":
+        task=nacelle.task_for(task,i)
     return task
 
 
@@ -327,7 +335,7 @@ class Campaign(core.Campaign):
                          direct_source=self.comparison.name,unit=self.plan["units"]),rows,files)
 
     def run(self,stop):
-        if self.stage not in ("qualify","allocation","cost"):
+        if self.stage not in ("qualify","allocation","cost","nacelle"):
             target=len(SEEDS)*((INITIAL if self.stage=="ablation" else 0)+len(self.arms)*(stop-INITIAL))
             self.total=max(target,self.before)
             print("Stage target",target,"through",stop,"of",END,flush=True)
@@ -336,7 +344,16 @@ class Campaign(core.Campaign):
             with locked(claim.parent/"worker.lock"):
                 require(all((claim.parent/n).exists() for n in ("mass.json","response.json")),
                         "Inspect interrupted worker, do not redispatch "+str(claim))
-        if self.stage=="cost":
+        if self.stage=="nacelle":
+            require(len(self.source_rows)==2 and all(set(v)==set(cost.ANCHORS) for v in self.source_rows),
+                    "Missing nacelle controls")
+            self.jobs([(f"nacelle/{i}",self.init_point,(0,i)) for i in range(1,13)])
+            rows=[verified(self.out,self.p,self.plan,0,"shared",i) for i in range(1,13)]
+            report,files=nacelle.summarize(self.source_rows,rows)
+            self.save(12,report,rows,{**files,**recheck.diagnostics(rows)})
+            print("P0.4 completed",report["completed"],"of 12. Reference unknown / mismatch",
+                  report["reference_unknown"],report["reference_mismatch"],flush=True)
+        elif self.stage=="cost":
             require(set(self.source_rows)==set(cost.ANCHORS),"Missing paired controls")
             self.jobs([(f"cost/{i}",self.init_point,(0,i)) for i in range(1,13)])
             rows=[verified(self.out,self.p,self.plan,0,"shared",i) for i in range(1,13)]
@@ -376,7 +393,7 @@ def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--workers",type=int,choices=range(1,13),default=12)
     parser.add_argument("--case",choices=("A","B"),default="B")
-    parser.add_argument("--stage",choices=("qualify","allocation","cost","ablation","external"),default="qualify")
+    parser.add_argument("--stage",choices=("qualify","allocation","cost","nacelle","ablation","external"),default="qualify")
     parser.add_argument("--until",type=int,choices=NODES,default=64)
     parser.add_argument("--prepare-only",action="store_true")
     parser.add_argument("--no-push",action="store_true")
@@ -393,6 +410,9 @@ def main():
         p=Problem(base.PHYSICAL,out/"unused",args.case)
         plan=plan_for(p,code,args.stage,args.workers)
         reused=None
+        if args.stage=="nacelle":
+            reused=nacelle.controls(plan,p,cost.load(core.HOME),nacelle.load(core.HOME))
+            print("P0.2 and P0.3 verified. Reuse 8 controls. 12 new nacelle calls.",flush=True)
         if args.stage=="cost":
             reused=cost.controls(plan,p,cost.load(core.HOME))
             print("P0.2 verified. Reuse 001, 002, 007, 008. 12 new sensitivity calls.",flush=True)
@@ -403,7 +423,7 @@ def main():
         print("VERIFIED_X57_ARCH_PLAN",plan["expected_calls"],flush=True)
         if args.prepare_only:
             return
-        if args.stage not in ("qualify","allocation","cost"):
+        if args.stage not in ("qualify","allocation","cost","nacelle"):
             name=out.name.replace("-"+args.stage+"-","-qualify-")
             gate=base.read(out.parent/name/(name+"-n12")/"report.json")
             require(gate["code"]==code and gate["qualified"],"Physical qualification missing")
