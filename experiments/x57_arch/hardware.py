@@ -61,13 +61,27 @@ def power_estimate(thrust):
 
 def model(point, i):
     anchor, mode = CELLS[i-1]
-    matched, revised = MODES[mode]
     c, d = point["continuous"], point["discrete"]
     n = d["lift_count"]
     require(d["prop_layout"] == domain.DUAL and n == (4 if anchor in (1, 7) else 8)
             and c["wing_area"] == (10.5 if anchor <= 4 else 11.)
             and c["lift_diameter"] == SPEC["reference_diameter_m"] and c["lift_rpm"] == 5200.
             and d["lift_blades"] == 5, "Outside P0.6 design block")
+    return _size(point, anchor, mode)
+
+
+def survey_model(point):
+    c, d = point["continuous"], point["discrete"]
+    require(d["prop_layout"] == domain.DUAL and d["lift_count"] == 4 and d["lift_blades"] == 5
+            and c["lift_diameter"] == SPEC["reference_diameter_m"] and c["lift_rpm"] == 5200.
+            and c["lift_spread"] == .97 and c["depart_command"] == .93 and c["climb_command"] == .94,
+            "Outside P0.7 auxiliary hardware")
+    return _size(point, None, "joint")
+
+
+def _size(point, anchor, mode):
+    matched, revised = MODES[mode]
+    c, n = point["continuous"], point["discrete"]["lift_count"]
     total = SPEC["matched_total_N"] if matched else SPEC["reference_N"]*n
     power = power_estimate(total/n)
     torque = power/(c["lift_rpm"]*math.pi/30)
@@ -90,9 +104,10 @@ def installation(nominal, point, spec):
 
 
 def task_for(task, i):
-    require(1 <= i <= len(CELLS) and task["mode"] == "arch_B" and task["key"] == f"0/shared/{i:03d}",
+    limit = 36 if task.get("survey_probe") else len(CELLS)
+    require(1 <= i <= limit and task["mode"] == "arch_B" and task["key"] == f"0/shared/{i:03d}",
             "Wrong hardware task")
-    spec = model(task["point"], i)
+    spec = survey_model(task["point"]) if task.get("survey_probe") else model(task["point"], i)
     return dict(task, current_probe=True, hardware_probe=spec,
                 installed=installation(task["installed"], task["point"], spec))
 
@@ -154,7 +169,7 @@ def cell(row, point, anchor, mode):
                     nacelle_m=None, predicted_W=SPEC["reference_W"], screen_W=SPEC["motor_W"],
                     screen_Nm=SPEC["motor_Nm"])
     else:
-        spec = model(x, row["evaluation"])
+        spec = survey_model(x) if row.get("survey_probe") else model(x, row["evaluation"])
         require(spec == row["hardware_probe"] and spec["mode"] == mode and spec["anchor"] == anchor,
                 "Changed hardware treatment")
     require(math.isclose(hw["mass"]["lift"]["motor_kg"], n*spec["motor_each_kg"])

@@ -1,3 +1,10 @@
+# Case B · P0.7 matched layout survey
+
+See [P0.6 results, P0.7 protocol and Windows instructions](P07.md).
+Use `run_p07.ps1` or `--case B --stage survey --workers 12`.
+The 36-design survey reuses two P0.6 flights and dispatches 34 new missions.
+The three-grid screens and transfer diagnostics do not feed the optimizer.
+
 # Case B · P0.6 total auxiliary thrust and installation sensitivity
 
 See [P0.5 findings, P0.6 protocol and Windows instructions](P06.md).
