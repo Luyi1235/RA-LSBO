@@ -179,6 +179,8 @@ class Study(TestCase):
             point=task["point"]
             g,aux,_=domain.layout(point,task["config"]["geometry"])
             raw=synthetic(task)
+            if "case_b_installation" in task:
+                raw["metrics"]["simplified_powered_lift"]["applied"]=False
             if task["mode"]=="arch_B" and not any(k.endswith("_probe") and k!="hardware_probe" for k in task):
                 fraction=1. if point["discrete"]["prop_layout"]==domain.TIP else .8
                 tags=["propulsor_0","propulsor_1"]+[f"lift_prop_{i}" for i in range(len(aux))]

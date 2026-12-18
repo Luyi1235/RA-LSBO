@@ -30,11 +30,14 @@ function Confirm-Archive([string]$id, [int]$node) {
     if ($report.code -ne $ExpectedSha -or $report.case -ne 'B' -or $report.peak -gt 12) {
         throw "Wrong run in $name"
     }
+    if ($report.low_speed.dual -ne 'current' -or ($report.new_calls + $report.replayed_calls) -ne $report.evaluations) {
+        throw "Wrong feedback policy or replay count in $name"
+    }
     if ($id -eq $qual) {
         if ($report.stage -ne 'qualify' -or $report.qualified -ne $true -or
-            $report.new_calls -ne 4 -or $report.reused_calls -ne 8) { throw 'Physical gate failed' }
+            $report.evaluations -ne 4 -or $report.reused_calls -ne 8) { throw 'Physical gate failed' }
     } elseif ($report.stage -ne 'ablation' -or $report.checkpoint -ne $node -or
-              $report.new_calls -ne $expected[$node] -or
+              $report.evaluations -ne $expected[$node] -or
               @($report.summary | Where-Object { $_.arm -ceq 'RA-LSBO' -and $_.n -eq $node }).Count -ne 6) {
         throw "Check ablation accounting $name"
     }
@@ -51,15 +54,19 @@ try {
     if ($LASTEXITCODE -or $head -ne $ExpectedSha) { throw 'Wrong Case B commit' }
     $status = git status --porcelain --untracked-files=no
     if ($LASTEXITCODE -or $status) { throw 'Expected clean tracked files' }
+    $old = Get-CimInstance Win32_Process -Filter "Name='python.exe'" | Where-Object {
+        $_.CommandLine -like '*2211524289*' -and $_.CommandLine -like '*x57_arch*'
+    }
+    if ($old) { throw 'Wait for the previous Case B processes to exit before replay' }
     $complete = $true
     foreach ($node in $nodes) {
         if (!(Confirm-Archive $study $node)) { $complete = $false }
     }
     if ($complete) { Write-Host 'All four checkpoints already published'; return }
     $qualified = Confirm-Archive $qual 12
-    git fetch origin results/x57-arch-b-qualify-3c5895e559-n12
-    if ($LASTEXITCODE) { throw 'Missing P0 qualification archive' }
-    & $py -B -m unittest experiments.x57_arch.test_arch experiments.x57_arch.test_case_b
+    git fetch origin results/x57-arch-b-qualify-3c5895e559-n12 results/x57-arch-b-breadth-6ffb782956-n72
+    if ($LASTEXITCODE) { throw 'Missing P0 or P0.12 archive' }
+    & $py -B -m unittest experiments.x57_arch.test_arch experiments.x57_arch.test_case_b experiments.x57_arch.test_current_feedback
     if ($LASTEXITCODE) { throw 'Case B tests failed' }
     foreach ($stage in 'qualify','ablation') {
         & $py -B -u $entry --case B --stage $stage --workers 12 --until 64 --prepare-only
@@ -69,6 +76,7 @@ try {
     $plan = Read-StudyJson "$runs\$study\plan.json"
     if ($gate.code -ne $head -or $gate.expected_calls -ne 4 -or $plan.code -ne $head -or
         $plan.stage -ne 'ablation' -or $plan.case -ne 'B' -or $plan.workers -ne 12 -or
+        $plan.low_speed.dual -ne 'current' -or $gate.low_speed.dual -ne 'current' -or
         $plan.total_budget -ne 64 -or $plan.initial -ne 8 -or $plan.expected_calls -ne 1392 -or
         ($plan.seeds -join ',') -ne '104729,130363,155921,196613,230003,262147' -or
         ($plan.checkpoints -join ',') -ne '16,32,48,64' -or

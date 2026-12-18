@@ -5,7 +5,7 @@ from pathlib import Path
 ENTRY=Path(__file__).resolve()
 sys.path.insert(0,str(ENTRY.parents[2]))
 from experiments.x57_case_b_formal import run as core
-from experiments.x57_arch import physics, analysis, recheck, allocation, cost, nacelle, current, hardware, survey, validation, atlas, exposure, refinement, liftmap, area_trade
+from experiments.x57_arch import current_feedback, physics, analysis, recheck, allocation, cost, nacelle, current, hardware, survey, validation, atlas, exposure, refinement, liftmap, area_trade
 from experiments.x57_arch.domain import Problem, LAYOUTS, ASSUMPTIONS, expected, roster, TC
 from experiments.x57_arch.policies import METHOD, ARMS, EXTERNAL, validate, record, serve
 from experiments.x57_case_b_formal.results import table
@@ -87,6 +87,7 @@ def plan_for(p,code,stage,workers):
                 and p.config["simplified_powered_lift"]["reference_alpha_deg"]==8.,
                 "Unexpected Case B physics")
         plan["case_b_installation"]=hardware.CASE_B
+        plan["low_speed"]=current_feedback.SPEC
     if stage=="ablation":
         plan["method_labels"]=dict(zip(ARMS,(METHOD,"A1","A2","A3")))
         plan["calls_by_checkpoint"]={str(n):len(SEEDS)*(INITIAL+len(arms)*(n-INITIAL)) for n in NODES}
@@ -203,8 +204,50 @@ def checked_record(plan, task, pick, receipt, raw, folder):
     row=record(task,pick,receipt,raw,folder)
     if "case_b_installation" in plan:
         refinement.installation(row)
+        require(plan["low_speed"]==current_feedback.SPEC,"Changed Case B feedback")
+        row=current_feedback.apply(row)
         require(not row.get("diagnostic_only") and row["score"]==row["kg_per_kWh"],
                 "Case B feedback lost")
+    return row
+
+
+def reuse_observation(root,p,plan,task,pick,folder):
+    """Read-only replay of the same physical slot. Never import a policy or a label."""
+    marker=folder/"reused.json"
+    if not marker.exists() and ((folder/"request.json").exists() or (folder/"started.json").exists()
+                                or (folder/"row.json").exists()):
+        return None
+    if "low_speed" not in plan or plan["stage"] not in ("qualify","ablation"):
+        return None
+    code=current_feedback.SOURCE
+    source=root.parent/f"x57-arch-b-{plan['stage']}-{code[:10]}"/"tasks"/task["key"]
+    names=("request","started","mass","response")
+    if not all((source/(name+".json")).is_file() for name in names):
+        require(not marker.exists(),"Missing source for replay "+str(source))
+        return None
+    old=base.read(source/"request.json")
+    if old["point"]!=task["point"]:
+        require(not marker.exists(),"Replayed candidate changed")
+        return None
+    # Only the coordinator feedback policy changed. Verify all physical inputs,
+    # model dependencies, geometry, key and installation against the parent commit.
+    expected_old=dict(task,code=code)
+    if "case_b_installation" in task:
+        expected_old["case_b_installation"]=dict(hardware.CASE_B,official="common",current="diagnostic_only")
+    require(old==expected_old,"Unexpected source request "+str(source))
+    start,audit,raw=[base.read(source/(name+".json")) for name in names[1:]]
+    checksum=sha256(source/"response.json")
+    require(start["request_hash"]==digest(old)==audit["request_hash"] and
+            checksum==audit["response_sha256"],"Corrupt replay evidence")
+    receipt=validate(old,raw,audit,p.required_constraints,expected(p.base,old)[old["design"]])
+    receipt.update(start=start["start"],finish=audit["finish"],pid=start["pid"])
+    if (source/"settled.json").exists():
+        require(receipt==base.read(source/"settled.json"),"Changed native receipt")
+    evidence=dict(code=code,key=task["key"],request_hash=digest(old),audit_hash=digest(audit),
+                  response_sha256=checksum)
+    row=checked_record(plan,task,pick,receipt,raw,source)
+    row.update(replayed_from=evidence,response_sha256=checksum)
+    core.pin(marker,evidence)
     return row
 
 
@@ -212,6 +255,13 @@ def verified(root,p,plan,s,arm,i):
     f=root/"tasks"/str(s)/arm/f"{i:03d}"
     pick=base.read(f/"selection.json")
     task=request_for(p,plan,s,arm,i,pick)
+    if (f/"reused.json").exists():
+        source_plan=dict(plan,stage="ablation") if plan["stage"]=="external" else plan
+        row=reuse_observation(root,p,source_plan,task,pick,f)
+        require(row==base.read(f/"row.json"),"Changed replay")
+        if arm=="shared":
+            require(plan["rosters"][str(s)]["points"][i-1]==row["candidate"],"Roster mismatch")
+        return row
     require(base.read(f/"request.json")==task,"Unexpected request")
     audit,start,raw=[base.read(f/(name+".json")) for name in ("mass","started","response")]
     require(audit["response_sha256"]==sha256(f/"response.json") and start["request_hash"]==digest(task),
@@ -261,15 +311,18 @@ class Campaign(core.Campaign):
             pick=saved
         else:
             base.write(path,pick)
-        receipt=base.evaluate(parent,task,self.p.required_constraints,expected(self.p.base,task),
-                              self.stop,entry=ENTRY,validator=validate)
-        row=checked_record(self.plan,task,pick,receipt,base.read(folder/"response.json"),folder)
-        row["response_sha256"]=sha256(folder/"response.json")
+        row=reuse_observation(self.out,self.p,self.plan,task,pick,folder)
+        if row is None:
+            receipt=base.evaluate(parent,task,self.p.required_constraints,expected(self.p.base,task),
+                                  self.stop,entry=ENTRY,validator=validate)
+            row=checked_record(self.plan,task,pick,receipt,base.read(folder/"response.json"),folder)
+            row["response_sha256"]=sha256(folder/"response.json")
         core.pin(folder/"row.json",row)
         with self.guard:
             self.done.add(task["key"])
-            print(len(self.done),"/",self.total,task["key"],receipt["layout"],receipt["outcome"],
-                  "stored Wh",receipt["stored_Wh"],"kg/kWh",row["kg_per_kWh"],flush=True)
+            print(len(self.done),"/",self.total,task["key"],row["candidate"]["discrete"]["prop_layout"],
+                  "replayed" if "replayed_from" in row else "new",row["feedback"]["outcome"],
+                  "stored Wh",row["feedback"]["objective_Wh"],"kg/kWh",row["kg_per_kWh"],flush=True)
         return row
 
     def init_point(self,s,i):
@@ -287,6 +340,15 @@ class Campaign(core.Campaign):
         require(0<peak<=self.plan["workers"] and active==0 and len({r["call_id"] for r in rows})==len(rows),
                 "Accounting mismatch")
         report.update(code=self.plan["code"],new_calls=len(rows),peak=peak,case=self.p.case,stage=self.stage)
+        if "low_speed" in self.plan:
+            replayed=sum("replayed_from" in r for r in rows)
+            report.update(evaluations=len(rows),replayed_calls=replayed,new_calls=len(rows)-replayed,
+                          low_speed=self.plan["low_speed"])
+            files["low_speed.csv"]=[dict(call_id=r["call_id"],replayed="replayed_from" in r,
+                selected=r.get("low_speed",{}).get("selected","common" if r["feedback"]["completion"] else "incomplete"),
+                reason=r.get("low_speed",{}).get("reason"),common_g=r.get("low_speed",{}).get("common_g"),
+                official_g=r["feedback"]["constraints"]["stall_speed"],usable=r["feedback"]["usable"],
+                quarantined=r["feedback"].get("stall_quarantine")) for r in rows]
         for k,v in (("plan",self.plan),("report",report)):
             core.pin(folder/(k+".json"),v)
         with gzip.GzipFile(filename=str(folder/"calls.jsonl.gz"),mode="wb",mtime=0) as out:
@@ -328,7 +390,7 @@ class Campaign(core.Campaign):
         for r in rows:
             d=r["candidate"]["discrete"]
             f=r["feedback"]
-            info.append(dict(i=r["evaluation"],source="new" if r["evaluation"] in fresh else "P0",layout=d["prop_layout"],winglet=d["has_winglet"],
+            info.append(dict(i=r["evaluation"],source="replay" if "replayed_from" in r else "new" if r["evaluation"] in fresh else "P0",layout=d["prop_layout"],winglet=d["has_winglet"],
                              wing_area=r["candidate"]["continuous"]["wing_area"],outcome=f["outcome"],
                              usable=f["usable"],kg_per_kWh=r["kg_per_kWh"],
                              stored_Wh=f["objective_Wh"],stall_g=f["constraints"]["stall_speed"],
@@ -585,7 +647,7 @@ def main():
             print("P0.2 verified. Reuse 001, 002, 007, 008. 12 new sensitivity calls.",flush=True)
         if args.stage=="qualify" and args.case=="B":
             reused=recheck.attach(plan,p,recheck.load(core.HOME))
-            print("P0 verified. Reuse 8 controls. Repeat only 003, 006, 009, 012.",flush=True)
+            print("P0 verified. Reuse 8 controls. Revalidate 003, 006, 009, 012 with Current.",flush=True)
         core.pin(out/"plan.json",plan)
         print("VERIFIED_X57_ARCH_PLAN",plan["expected_calls"],flush=True)
         if args.prepare_only:
@@ -598,7 +660,8 @@ def main():
             name=out.name.replace("-"+args.stage+"-","-qualify-")
             gate=base.read(out.parent/name/(name+"-n12")/"report.json")
             require(gate["code"]==code and gate["qualified"] and gate["case"]==args.case
-                    and gate["stage"]=="qualify","Physical qualification missing")
+                    and gate["stage"]=="qualify" and gate.get("low_speed")==plan.get("low_speed"),
+                    "Physical qualification missing")
         if args.stage=="external":
             name=out.name.replace("-external-","-ablation-")
             finished=base.read(out.parent/name/(name+"-n64")/"report.json")

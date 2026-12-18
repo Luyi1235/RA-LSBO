@@ -154,7 +154,7 @@ def task_for(task, i):
 # Common evaluator for qualification, ablation and subsequent external replay.
 CASE_B = dict(wingtip_fraction=1., leading_edge_fraction=.8, main_exposed_fraction=.8,
               aux_exposed_fraction=.8, total_N=SPEC["matched_total_N"], sizing="envelope",
-              official="common", reference_alpha_deg=8., current="diagnostic_only")
+              official="current", reference_alpha_deg=8., current="verified_48x5")
 
 
 def enable_motor_screen(p):
