@@ -1,4 +1,4 @@
-"""P0.10 offline checks. Synthetic changes to archived receipts are not energy predictions."""
+"""P0.10 / P0.11 offline checks. Synthetic changes to archived receipts are not energy predictions."""
 from contextlib import nullcontext, redirect_stdout
 from copy import deepcopy
 import csv
@@ -19,10 +19,13 @@ from . import domain, exposure as e, hardware, run, test_arch
 
 
 class Exposure(TestCase):
+    stage = "exposure"
+    main = 1.
+
     @classmethod
     def setUpClass(cls):
         cls.p = run.Problem(FROZEN, "unused")
-        cls.plan = run.plan_for(cls.p, "offline", "exposure", 12)
+        cls.plan = run.plan_for(cls.p, "offline", cls.stage, 12)
         cls.controls = e.controls(cls.plan, cls.p, run.core.HOME)
 
     def task(self, i):
@@ -35,7 +38,7 @@ class Exposure(TestCase):
         self.assertEqual(len(self.controls[0]), 144)
         self.assertEqual(e.scores(self.controls[0], self.plan["chosen"])[0]["screened"], 7)
         with self.assertRaises(ValueError):
-            run.plan_for(run.Problem(FROZEN, "unused", "A"), "offline", "exposure", 12)
+            run.plan_for(run.Problem(FROZEN, "unused", "A"), "offline", self.stage, 12)
         for i, ref in enumerate(self.controls[1], 1):
             t = self.task(i)
             self.assertEqual(t["atlas_probe"]["p09_i"], ref["evaluation"])
@@ -43,6 +46,8 @@ class Exposure(TestCase):
             self.assertEqual(t["hardware_probe"], ref["hardware_probe"])
             self.assertEqual(t["config"]["component_scaling"]["leading_edge_exposed_fraction"], .8)
             self.assertEqual(t["atlas_probe"]["aux_exposed_fraction"], .8)
+            self.assertEqual(t["atlas_probe"].get("main_exposed_fraction", 1.), self.main)
+            self.assertEqual(self.plan["exposure"]["main_exposed_fraction"], self.main)
             self.assertEqual(t["installed"], hardware.check_task(t, domain.installed(t["point"], t["config"]["geometry"])))
             self.assertNotIn("cost_probe", t)
             self.assertNotIn("nacelle_probe", t)
@@ -65,9 +70,9 @@ class Exposure(TestCase):
             cs.install_geometry(evaluator, diag, t["config"]["component_scaling"])
             evaluator.rebuild_propulsors(None, None, t["candidate"]["discrete"], t["candidate"]["continuous"])
             self.assertEqual([r["exposed_fraction"] for r in diag["component_scaling"]["components"]],
-                             [1., 1., .8, .8, .8, .8])
+                             [self.main]*2 + [.8]*4)
             for v, p in zip(old, props):
-                expected = v["full_loft_wetted_m2"]*(.8 if p.tag.startswith("lift_prop_") else 1.)
+                expected = v["full_loft_wetted_m2"]*(.8 if p.tag.startswith("lift_prop_") else self.main)
                 self.assertAlmostEqual(expected, p.nacelle.areas.wetted)
             with self.assertRaises(ValueError):
                 evaluator.rebuild_propulsors(None, None, t["candidate"]["discrete"], t["candidate"]["continuous"])
@@ -82,7 +87,7 @@ class Exposure(TestCase):
         def synthetic(t):
             raw = deepcopy(refs[int(t["task"])-1]["worker_result"])
             for item in raw["metrics"].get("component_scaling", {}).get("components", []):
-                if item["tag"].startswith("lift_prop_"):
+                if self.main == .8 or item["tag"].startswith("lift_prop_"):
                     item.update(exposed_fraction=.8, nominal_exposed_fraction=1.,
                                 effective_wetted_m2=.8*item["full_loft_wetted_m2"])
             return raw
@@ -90,19 +95,21 @@ class Exposure(TestCase):
             audit["phases"] = deepcopy(refs[int(t["task"])-1]["hardware"]["phases"])
             for phase in audit["phases"]:
                 phase["aero"]["aux_wetted_m2"] *= .8
+                if self.main == .8:
+                    phase["aero"]["main_wetted_m2"] = .8*e.main_area(refs[(int(t["task"])-1) % 3])
         locks = NS(locked=lambda path: nullcontext())
         with TemporaryDirectory() as tmp, patch.dict(sys.modules, {
                 "experiments.x57_five_method_paper.durable": locks}), redirect_stdout(io.StringIO()), \
                 patch.object(check, "synthetic", synthetic), \
                 patch.object(run.base, "evaluate", test_arch.Study.simulated_worker(enrich)):
-            out = Path(tmp)/"exposure"
+            out = Path(tmp)/self.stage
             out.mkdir()
             def launch():
                 campaign = run.Campaign(out, self.plan, self.p, None, False)
                 campaign.source_rows = self.controls
                 campaign.run(64)
             launch()
-            folder = out/"exposure-n48"
+            folder = out/(self.stage+"-n48")
             data = (folder/"calls.jsonl.gz").read_bytes()
             with patch.object(run.base, "evaluate", original), patch.object(
                     subprocess, "run", side_effect=AssertionError("Duplicate charge")):
@@ -112,6 +119,10 @@ class Exposure(TestCase):
             self.assertEqual(report["dual_before"], report["dual_after"])
             self.assertEqual((report["new_calls"], report["complete_pairs"], report["mean_delta_Wh"]), (48, 45, 0.))
             self.assertFalse(report["errors"])
+            if self.main == .8:
+                self.assertEqual(report["reused_controls"], 96)
+                with (folder/"competition.csv").open() as f:
+                    self.assertEqual({v["period"] for v in csv.DictReader(f)}, {"P0.9", "P0.11"})
             for name, n in (("matrix", 48), ("pairs", 48), ("holdout", 288), ("competition", 96)):
                 with (folder/(name+".csv")).open() as f:
                     self.assertEqual(len(list(csv.DictReader(f))), n)
@@ -121,8 +132,52 @@ class Exposure(TestCase):
                 row = deepcopy(rows[index])
                 row["hardware"]["phases"][0]["aero"]["aux_wetted_m2"] /= .8
                 with self.assertRaises(ValueError):
-                    e.audit(refs[index], row)
+                    e.audit(refs[index], row, reference_main=e.main_area(refs[index % 3]))
+                if self.main == .8:
+                    row = deepcopy(rows[index])
+                    row["hardware"]["phases"][0]["aero"]["main_wetted_m2"] /= .8
+                    with self.assertRaises(ValueError):
+                        e.audit(refs[index], row, reference_main=e.main_area(refs[index % 3]))
             bad = deepcopy(rows[0])
-            bad["worker_result"]["metrics"]["component_scaling"]["components"][0]["exposed_fraction"] = .8
+            bad["worker_result"]["metrics"]["component_scaling"]["components"][0]["exposed_fraction"] = 1. if self.main == .8 else .8
             with self.assertRaises(ValueError):
                 e.audit(refs[0], bad)
+
+
+class Combined(Exposure):
+    stage = "combined"
+    main = .8
+
+    def test_guard(self):
+        self.assertEqual(self.plan["exposure"]["wingtip_fraction"], 1.)
+        self.assertEqual(self.plan["exposure"]["leading_edge_fraction"], .8)
+        for key, value in (("layout", domain.TIP), ("main_exposed_fraction", 1.)):
+            t = deepcopy(self.task(1))
+            t["atlas_probe"][key] = value
+            with self.assertRaises(ValueError):
+                e.install(t)
+
+    def test_trim_geometry(self):
+        from . import nacelle
+        class Parasites(dict):
+            total = .03
+        para = Parasites()
+        props = []
+        for i, v in enumerate(self.controls[1][0]["worker_result"]["metrics"]["component_scaling"]["components"]):
+            d = v["applied_diameter_m"]
+            tag = f"research_nacelle_{i}"
+            para[tag] = NS(total=.001, reference_area=3.141592653589793*d*d/4)
+            nac = NS(tag=tag, diameter=d, has_pylon=False, areas=NS(wetted=.8*v["full_loft_wetted_m2"]))
+            props.append(NS(tag=v["tag"], nacelle=nac))
+        vehicle = NS(reference_area=14., wings=NS(main_wing=NS(areas=NS(reference=10.))),
+                     networks=[NS(propulsors=props)])
+        drag = NS(parasite=para, miscellaneous=NS(total=.002), induced=NS(total=.01), total=.042)
+        seg = NS(analyses=NS(aerodynamics=NS(vehicle=vehicle)),
+                 state=NS(conditions=NS(aerodynamics=NS(coefficients=NS(drag=drag)))))
+        t = self.task(1)
+        obs = nacelle.observe(seg, t)
+        self.assertAlmostEqual(obs["main_wetted_m2"], .8*e.main_area(self.controls[1][0]))
+        self.assertAlmostEqual(obs["aux_wetted_m2"], sum(p.nacelle.areas.wetted for p in props[2:]))
+        props.pop(0)
+        with self.assertRaises(ValueError):
+            nacelle.observe(seg, t)

@@ -1,3 +1,10 @@
+# Case B · P0.11 combined main and auxiliary nacelle sensitivity
+
+Run [P0.11](P011.md) directly with `run_p011.ps1`. It pairs 48 dual missions
+with P0.9 and reuses 96 controls. P0.10 is optional and has no role in the
+P0.11 launch. Standalone wingtip keeps 1.0, standalone DEP keeps 0.8 and
+all six dual nacelles use 0.8. This study leaves RA-LSBO unchanged.
+
 # Case B · P0.10 auxiliary nacelle exposure
 
 Use `run_p010.ps1` for the [paired 48-call check](P010.md). Only the

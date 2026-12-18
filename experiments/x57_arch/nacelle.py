@@ -72,12 +72,18 @@ def auxiliary(vehicle):
             if prop.tag.startswith("lift_prop_")]
 
 
-def apply_exposure(props, rows, count, fraction):
+def apply_exposure(props, rows, count, fraction, *, include_main=False):
     """Only after native diameter and full loft calculation. Keep the original log."""
     selected = [p for p in props if p.tag.startswith("lift_prop_")]
     by_tag = {r["tag"]: r for r in rows}
     require(len(selected) == count and len({p.nacelle.tag for p in selected}) == count,
             "Auxiliary nacelle identity")
+    if include_main:
+        main = [p for p in props if not p.tag.startswith("lift_prop_")]
+        require(len(main) == 2 and {p.tag for p in main} == {"propulsor_0", "propulsor_1"}
+                and len(by_tag) == count+2 and {p.tag for p in selected+main} == set(by_tag),
+                "Expected exactly two wingtip mains and the auxiliary group")
+        selected.extend(main)
     for p in selected:
         r = by_tag[p.tag]
         full = r["full_loft_wetted_m2"]
@@ -116,7 +122,7 @@ def install(task):
         research.corrected_parasite_total = total
 
 
-def install_wetted(scaling, count, fraction, *, verify_loft=False):
+def install_wetted(scaling, count, fraction, *, verify_loft=False, include_main=False):
     """Apply the exposed area once, after the native loft integration."""
     original = scaling.install_geometry
 
@@ -134,7 +140,12 @@ def install_wetted(scaling, count, fraction, *, verify_loft=False):
                     for r in report["components"]), "Expected unscaled main and auxiliary lofts")
                 report.update(installation_rule="tip_plus_lift_auxiliary_only",
                               auxiliary_exposed_fraction=fraction)
-            apply_exposure(evaluator._network(config).propulsors, report["components"], count, fraction)
+            if include_main:
+                report.update(installation_rule="tip_plus_lift_all_nacelles",
+                              installation_scope="empirical_integration_and_slipstream_proxy",
+                              main_exposed_fraction=fraction)
+            apply_exposure(evaluator._network(config).propulsors, report["components"], count,
+                           fraction, include_main=include_main)
             return result
         evaluator.rebuild_propulsors = rebuild
     scaling.install_geometry = geometry
@@ -158,21 +169,27 @@ def observe(seg, task):
     ref = [getattr(para[n.tag], "reference_area", None) for n in group]
     ratio = None if any(x is None for x in ref) else max(
         abs(mean(x)/(math.pi*float(n.diameter)**2/4)-1) for n,x in zip(group,ref))
-    return dict(vehicle_ref_m2=area, wing_ref_m2=float(v.wings.main_wing.areas.reference),
+    extra = {}
+    if "main_exposed_fraction" in task.get("atlas_probe", {}):
+        mains = [p for net in v.networks for p in net.propulsors if not p.tag.startswith("lift_prop_")]
+        require(len(mains) == 2 and {p.tag for p in mains} == {"propulsor_0", "propulsor_1"},
+                "Missing wingtip pair in trim")
+        extra["main_wetted_m2"] = sum(float(p.nacelle.areas.wetted) for p in mains)
+    return dict(**extra, vehicle_ref_m2=area, wing_ref_m2=float(v.wings.main_wing.areas.reference),
                 aux_wetted_m2=sum(float(n.areas.wetted) for n in group),
                 max_frontal_rel_error=ratio, nacelle_CdA_m2=area*nac, pylon_CdA_m2=area*pyl,
                 parasite_CdA_m2=area*mean(para.total), misc_CdA_m2=area*mean(drag.miscellaneous.total),
                 induced_CdA_m2=area*mean(drag.induced.total), total_CdA_m2=area*mean(drag.total))
 
 
-def check_trace(row, name):
+def check_trace(row, name, *, main_fraction=1.):
     components = row["worker_result"]["metrics"]["component_scaling"]["components"]
     aux = [r for r in components if r["tag"].startswith("lift_prop_")]
     _, fraction, cut = MODES[name]
     require(len(aux) == row["candidate"]["discrete"]["lift_count"] and
             len(components) == len(aux)+2, "Missing auxiliary geometry")
     for r in components:
-        target = fraction if r["tag"].startswith("lift_prop_") else 1.
+        target = fraction if r["tag"].startswith("lift_prop_") else main_fraction
         require(r["exposed_fraction"] == target and r["full_loft_wetted_m2"] > 0 and
                 math.isclose(r["effective_wetted_m2"], target*r["full_loft_wetted_m2"]),
                 "Incorrect component exposure")
