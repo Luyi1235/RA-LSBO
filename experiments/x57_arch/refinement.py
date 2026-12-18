@@ -62,11 +62,11 @@ def add(plan, p, x, k, f, variant):
         slot.update(aux_exposed_fraction=.8, main_exposed_fraction=.8)
 
 
-def install(task, audit):
+def install(task, audit, *, blocks=BLOCKS):
     """Same extra grids for all three families. The mission and official lift stay unchanged."""
     slot = task["atlas_probe"]
     x = task["point"]
-    require(task["mode"] == "arch_B" and slot["block"] in BLOCKS and slot["refinement"]
+    require(task["mode"] == "arch_B" and slot["block"] in blocks and slot["refinement"]
             and x["discrete"]["prop_layout"] == slot["layout"] and task["survey_probe"]
             and slot["physical_id"] == atlas.identity(x, slot["variant"])
             and "nacelle_probe" not in task and "cost_probe" not in task, "Unexpected grid task")
@@ -160,9 +160,10 @@ def installation(row):
                         for g in row["hardware"]["phases"]), "Main nacelle trim mismatch")
 
 
-def summarize(plan, p, base, rows):
-    require(len(rows) == COUNT and digest(plan["refinement"]) == digest(SPEC)
-            and len(plan["slots"]) == COUNT and all(r.get("diagnostic_only") for r in rows),
+def summarize(plan, p, base, rows, *, blocks=BLOCKS, source="P0.13"):
+    count = 3*len(blocks) + len(ANCHORS)*len(VARIATIONS)
+    require(len(rows) == count and digest(plan["refinement"]) == digest(SPEC)
+            and len(plan["slots"]) == count and all(r.get("diagnostic_only") for r in rows),
             "Wrong campaign")
     cells, grids, edges = atlas.observe(plan, p, rows)
     fine, errors, drift = [], [], []
@@ -171,7 +172,7 @@ def summarize(plan, p, base, rows):
         x = r["candidate"]["continuous"]
         installation(r)
         spec = r.get("hardware_probe", {})
-        v.update(source="P0.13", aux_predicted_W=spec.get("predicted_W"), aux_screen_W=spec.get("screen_W"),
+        v.update(source=source, aux_predicted_W=spec.get("predicted_W"), aux_screen_W=spec.get("screen_W"),
                  aux_screen_Nm=spec.get("screen_Nm"), aux_diameter_m=x["lift_diameter"] if f == DUAL else None,
                  aux_rpm=x["lift_rpm"] if f == DUAL else None, delta_replay_Wh=None,
                  delta_replay_margin_mps=None, refined_common=None, refined_verdict=None,
@@ -201,7 +202,7 @@ def summarize(plan, p, base, rows):
                          refined_pass=bool(v["screened"] and verdict == "pass"))
     nominal = {(v["block"], v["layout"]): v for v in cells if v["variant"] == "ref"}
     matched = []
-    for k in BLOCKS:
+    for k in blocks:
         t, l, u = [nominal[k, f] for f in domain.LAYOUTS]
         matched.append(dict(block=k, focus=k in ONLY, payload_kg=u["payload_kg"],
                             tip=t["refined_pass"], dep=l["refined_pass"], dual=u["refined_pass"],

@@ -45,7 +45,7 @@ def fractions(props,seed):
     return tuple(v/max(means) for v in means)
 
 
-def operating_model(candidate,evaluator,diag,settings,cap):
+def operating_model(candidate,evaluator,diag,settings,cap,*,der_weights=True):
     from problems.x57 import simplified_powered_lift as lift
     from problems.x57.powered_lift_probe import flight_conditions,drive_power
     from RCAIDE.Library.Methods.Powertrain.Converters.Rotor.compute_rotor_performance import compute_rotor_performance
@@ -56,7 +56,7 @@ def operating_model(candidate,evaluator,diag,settings,cap):
     first=next(iter(candidate.results.base.segments.values()))
     require(first.tag=="DER","Missing DER reference")
     seed=first.conditions
-    factors=fractions(props,seed)
+    factors=fractions(props,seed) if der_weights else None
     soc=float(diag["minimum_recorded_soc"])
     require(0<soc<=1 and 0<cap<=float(diag["maximum_terminal_power_W"]),"Wrong electrical envelope")
 
