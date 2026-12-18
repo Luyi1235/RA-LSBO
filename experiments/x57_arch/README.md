@@ -1,3 +1,9 @@
+# Case B · P0.10 auxiliary nacelle exposure
+
+Use `run_p010.ps1` for the [paired 48-call check](P010.md). Only the
+effective wetted area of the auxiliary nacelles changes. P0.9 comparison
+rows are read from the existing archive. No optimizer is run or modified.
+
 # Case B · P0.8 and P0.9 design-space campaign
 
 Run `run_p09.ps1` once for both stages. The [696-call protocol](P09.md)

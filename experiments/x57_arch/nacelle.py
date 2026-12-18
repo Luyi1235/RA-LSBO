@@ -107,6 +107,17 @@ def install(task):
     count = task["point"]["discrete"]["lift_count"]
     require(task["mode"] == "arch_B" and task["cost_probe"]["retain_mass"] ==
             task["cost_probe"]["retain_drag"] == keep, "Invalid sensitivity mode")
+    install_wetted(scaling, count, fraction)
+    if cut:
+        original_total = research.corrected_parasite_total
+        def total(native, state, settings, vehicle):
+            suppress(state, vehicle, count)
+            return original_total(native, state, settings, vehicle)
+        research.corrected_parasite_total = total
+
+
+def install_wetted(scaling, count, fraction, *, verify_loft=False):
+    """Apply the exposed area once, after the native loft integration."""
     original = scaling.install_geometry
 
     def geometry(evaluator, diagnostics, settings):
@@ -114,17 +125,19 @@ def install(task):
         native = evaluator.rebuild_propulsors
         def rebuild(config, template, discrete, continuous):
             result = native(config, template, discrete, continuous)
-            apply_exposure(evaluator._network(config).propulsors,
-                           diagnostics["component_scaling"]["components"], count, fraction)
+            report = diagnostics["component_scaling"]
+            if verify_loft:
+                loft = {c["tag"]: c["nacelle_loft_wetted_m2"]
+                        for c in diagnostics["propulsion_research"]["components"]}
+                require(len(loft) == count+2 and all(
+                    r["exposed_fraction"] == 1. and math.isclose(r["full_loft_wetted_m2"], loft[r["tag"]])
+                    for r in report["components"]), "Expected unscaled main and auxiliary lofts")
+                report.update(installation_rule="tip_plus_lift_auxiliary_only",
+                              auxiliary_exposed_fraction=fraction)
+            apply_exposure(evaluator._network(config).propulsors, report["components"], count, fraction)
             return result
         evaluator.rebuild_propulsors = rebuild
     scaling.install_geometry = geometry
-    if cut:
-        original_total = research.corrected_parasite_total
-        def total(native, state, settings, vehicle):
-            suppress(state, vehicle, count)
-            return original_total(native, state, settings, vehicle)
-        research.corrected_parasite_total = total
 
 
 def observe(seg, task):

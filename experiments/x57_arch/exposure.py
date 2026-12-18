@@ -1,0 +1,172 @@
+"""P0.10 Case B. Change only the auxiliary wetted area of the P0.9 confirmation designs."""
+import gzip
+from hashlib import sha256
+import io
+import json
+import math
+from pathlib import Path
+from statistics import mean, median
+import subprocess
+
+from ra_lsbo.budget import digest
+from . import atlas, domain, hardware, nacelle, recheck
+
+require = atlas.require
+SOURCE = "b8b61b0e4e07a7fb434a0d679a375e916f88ebc4"
+FOLDER = "x57-arch-b-atlas-098cee2ca1-n648"
+HASHES = {"plan.json": "83c251c8727f9d93ccc5a1d468f42fbdac6bdef4d3c53014e1fa8e43094c2deb",
+          "calls.jsonl.gz": "5f4937b11fd03c978c2b635fe607d4fd802cb6129b9a350b5e47f2453754c3c1"}
+FRACTION = .8
+COUNT = 48
+SPEC = dict(source=SOURCE, sha256=HASHES, auxiliary_exposed_fraction=FRACTION,
+            main_exposed_fraction=1., diagnostic_only=True, historical_rows=144)
+
+
+def read(home, name):
+    path = Path(home)/"runs"/FOLDER[:-5]/FOLDER/name
+    data = path.read_bytes() if path.exists() else subprocess.check_output([
+        "git", "-C", str(Path(__file__).resolve().parents[2]), "cat-file", "blob",
+        SOURCE+":results/"+FOLDER+"/"+name])
+    require(sha256(data).hexdigest() == HASHES[name], "P0.9 archive mismatch: "+name)
+    return data
+
+
+def build(plan, p, home):
+    old = json.loads(read(home, "plan.json"))
+    require(plan["stage"] == "exposure" and p.case == old["case"] == "B"
+            and all(digest(plan[k]) == digest(old[k]) for k in ("config", "variables", "section_tc", "assumptions"))
+            and digest(old["atlas"]) == digest(atlas.SPEC), "Changed physical contract")
+    slots, points = [], []
+    for i, v in enumerate(old["slots"], 1):
+        if v["layout"] != domain.DUAL or v["block"] <= 72:
+            continue
+        x = old["rosters"]["0"]["points"][i-1]
+        require(x["discrete"]["lift_count"] == 4 and p.canonical(x) == x and
+                atlas.identity(x, v["variant"]) == v["physical_id"] and max(p.precheck(x).values()) <= 0,
+                "Invalid paired geometry")
+        points.append(x)
+        slots.append(dict(v, p09_i=i, aux_exposed_fraction=FRACTION))
+    chosen = old["decision"]["chosen"]
+    require(len(slots) == COUNT and [(s["block"], s["variant"]) for s in slots] ==
+            [(k, name) for k in range(73, 89) for name in chosen[domain.DUAL]], "Invalid holdout")
+    plan.update(seeds=[0], initial=0, total_budget=COUNT, expected_calls=COUNT, checkpoints=[COUNT],
+                rosters={"0": dict(points=points)}, slots=slots, exposure=SPEC, direction="diagnostic",
+                blocks=old["blocks"], chosen=chosen)
+
+
+def install(task):
+    from problems.x57 import component_scaling
+    slot = task["atlas_probe"]
+    require(task["mode"] == "arch_B" and slot["layout"] == task["point"]["discrete"]["prop_layout"]
+            == domain.DUAL and slot["aux_exposed_fraction"] == FRACTION and 73 <= slot["block"] <= 88
+            and task["hardware_probe"] == hardware.atlas_model(task["point"], slot["variant"])
+            and "cost_probe" not in task and "nacelle_probe" not in task, "Invalid exposure treatment")
+    nacelle.install_wetted(component_scaling, task["point"]["discrete"]["lift_count"], FRACTION, verify_loft=True)
+
+
+def controls(plan, p, home):
+    old = json.loads(read(home, "plan.json"))
+    with gzip.open(io.BytesIO(read(home, "calls.jsonl.gz"))) as stream:
+        rows = list(map(json.loads, stream))
+    require(len(rows) == 648 and plan["exposure"] == SPEC and plan["chosen"] == old["decision"]["chosen"],
+            "Wrong reference campaign")
+    cells = atlas.observe(old, p, rows)[0]
+    require(atlas.select(cells[:504])[0] == plan["chosen"], "P0.9 hardware selection changed")
+    pairs = []
+    for i, slot in enumerate(plan["slots"], 1):
+        ref = rows[slot["p09_i"]-1]
+        x = plan["rosters"]["0"]["points"][i-1]
+        task = atlas.task_for(p.request(dict(candidate=x), plan["code"], 0, "shared", i), plan, i)
+        require(ref["candidate"] == x and ref["hardware_probe"] == task["hardware_probe"]
+                and ref["atlas_probe"]["physical_id"] == slot["physical_id"]
+                and recheck.same_masses(ref["hardware"]["mass"], task["installed"]),
+                "Unmatched control")
+        pairs.append(ref)
+    return cells[504:], pairs
+
+
+def audit(before, after):
+    """Full mission and energy-stop rows both retain the aerodynamic segment receipts."""
+    require(before["candidate_id"] == after["candidate_id"] and before["candidate"] == after["candidate"]
+            and before["hardware_probe"] == after["hardware_probe"]
+            and all(math.isclose(before["mass"][k], after["mass"][k], rel_tol=0., abs_tol=1.e-6)
+                    for k in ("mission_kg", "wing_kg", "propulsion_delta_kg", "payload_kg")),
+            "Changed mass or hardware")
+    def shapes(r):
+        return {v["tag"]: v for v in r["worker_result"]["metrics"].get("component_scaling", {}).get("components", [])}
+    old, new = shapes(before), shapes(after)
+    if after["feedback"]["completion"]:
+        nacelle.check_trace(after, "exposed80")
+        require(len(new) == 6, "Expected two main and four auxiliary nacelles")
+        for tag, shape in new.items():
+            if tag.startswith("lift_prop_"):
+                require(shape["nominal_exposed_fraction"] == 1., "Wrong initial exposure")
+            if old:
+                require(all(math.isclose(shape[k], old[tag][k]) for k in
+                            ("full_loft_wetted_m2", "applied_diameter_m")), "Changed nacelle geometry")
+    reference = {s["segment"]: s["aero"] for s in before["hardware"]["phases"]}
+    trace = []
+    for phase in after["hardware"]["phases"]:
+        aero = phase["aero"]
+        orig = reference.get(phase["segment"], next(iter(reference.values())))
+        require(math.isclose(aero["aux_wetted_m2"], FRACTION*orig["aux_wetted_m2"])
+                and math.isclose(aero["wing_ref_m2"], orig["wing_ref_m2"]),
+                "Incorrect installed wetted area")
+        trace.append(dict(i=after["evaluation"], p09_i=before["evaluation"], segment=phase["segment"],
+                          original_wetted_m2=orig["aux_wetted_m2"], **aero))
+    return trace
+
+
+def scores(cells, chosen):
+    fixed = atlas.confirm(cells, chosen)
+    table, _ = atlas.compare(cells)
+    by_block = [r for r in table if r["layout"] == domain.DUAL]
+    valid = [r for r in by_block if r["best_eta"] is not None]
+    stats = dict(blocks=len(by_block), screened=len(valid), wins=sum(r["gap_pct"] == 0 for r in valid),
+                 within_01=sum(r["within_01"] for r in valid), within_03=sum(r["within_03"] for r in valid),
+                 within_05=sum(r["within_05"] for r in valid),
+                 median_gap_pct=median(r["gap_pct"] for r in valid) if valid else None)
+    return stats, fixed, table
+
+
+def summarize(plan, p, control, rows):
+    history, refs = control
+    require(len(refs) == len(rows) == COUNT and len(history) == 144 and plan["exposure"] == SPEC,
+            "Missing paired observations")
+    cells, grids, edges = atlas.observe(plan, p, rows)
+    baseline = {v["i"]: v for v in history}
+    updated = dict(baseline)
+    pairs, trace = [], []
+    for r, ref, v in zip(rows, refs, cells):
+        slot = r["atlas_probe"]
+        j = slot["p09_i"]
+        old = baseline[j]
+        require(slot["aux_exposed_fraction"] == FRACTION and j == ref["evaluation"]
+                and old["physical_id"] == v["physical_id"] and old["layout"] == domain.DUAL,
+                "Treatment mismatch")
+        trace.extend(audit(ref, r))
+        v.update(source="P0.10", p09_i=j, aux_exposed_fraction=FRACTION)
+        # Comparisons use P0.9 row numbers for stable joins. Only the dual outcomes change.
+        updated[j] = dict(v, i=j)
+        pairs.append(dict(i=v["i"], p09_i=j, block=v["block"], payload_kg=v["payload_kg"],
+                          variant=v["variant"], old_outcome=old["outcome"], outcome=v["outcome"],
+                          old_screened=old["screened"], screened=v["screened"],
+                          old_official=old["official_usable"], official=v["official_usable"],
+                          old_lower_Wh=old["lower_Wh"], lower_Wh=v["lower_Wh"],
+                          old_stored_Wh=old["stored_Wh"], stored_Wh=v["stored_Wh"],
+                          **{"delta_"+k: hardware.difference(v[k], old[k]) for k in
+                             ("stored_Wh", "terminal_Wh", "final_soc", "margin_mps", "screen_kg_per_kWh")}))
+    b, old_fixed, old_table = scores(history, plan["chosen"])
+    a, fixed, table = scores(list(updated.values()), plan["chosen"])
+    def both(before, after):
+        return [dict(period=period, **r) for period, data in (("P0.9", before), ("P0.10", after)) for r in data]
+    delta = [v["delta_stored_Wh"] for v in pairs if v["delta_stored_Wh"] is not None]
+    report = dict(diagnostic_only=True, source=SOURCE, new_dual_calls=COUNT, historical_rows=144,
+                  complete_pairs=len(delta), mean_delta_Wh=mean(delta) if delta else None,
+                  gained=[r["p09_i"] for r in pairs if r["screened"] and not r["old_screened"]],
+                  lost=[r["p09_i"] for r in pairs if r["old_screened"] and not r["screened"]],
+                  dual_before=b, dual_after=a, motor_thermal_rating_validated=False,
+                  errors=[v["i"] for v in cells if v["status"] in ("missing", "error")])
+    return report, {"matrix.csv": cells, "grids.csv": grids, "boundary.csv": edges, "pairs.csv": pairs,
+                    "aero.csv": trace, "holdout.csv": both(old_fixed, fixed),
+                    "competition.csv": both(old_table, table)}

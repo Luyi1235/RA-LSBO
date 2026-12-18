@@ -1,0 +1,128 @@
+"""P0.10 offline checks. Synthetic changes to archived receipts are not energy predictions."""
+from contextlib import nullcontext, redirect_stdout
+from copy import deepcopy
+import csv
+import gzip
+import io
+import json
+from pathlib import Path
+import subprocess
+import sys
+from tempfile import TemporaryDirectory
+from types import SimpleNamespace as NS
+from unittest import TestCase
+from unittest.mock import patch
+
+from experiments.x57_case_b_formal import check
+from experiments.x57_case_c_payload.prepare import FROZEN
+from . import domain, exposure as e, hardware, run, test_arch
+
+
+class Exposure(TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.p = run.Problem(FROZEN, "unused")
+        cls.plan = run.plan_for(cls.p, "offline", "exposure", 12)
+        cls.controls = e.controls(cls.plan, cls.p, run.core.HOME)
+
+    def task(self, i):
+        x = self.plan["rosters"]["0"]["points"][i-1]
+        return run.request_for(self.p, self.plan, 0, "shared", i, dict(candidate=x))
+
+    def test_contract(self):
+        self.assertEqual(self.plan["expected_calls"], 48)
+        self.assertFalse(self.plan["arms"])
+        self.assertEqual(len(self.controls[0]), 144)
+        self.assertEqual(e.scores(self.controls[0], self.plan["chosen"])[0]["screened"], 7)
+        with self.assertRaises(ValueError):
+            run.plan_for(run.Problem(FROZEN, "unused", "A"), "offline", "exposure", 12)
+        for i, ref in enumerate(self.controls[1], 1):
+            t = self.task(i)
+            self.assertEqual(t["atlas_probe"]["p09_i"], ref["evaluation"])
+            self.assertEqual(t["point"], ref["candidate"])
+            self.assertEqual(t["hardware_probe"], ref["hardware_probe"])
+            self.assertEqual(t["config"]["component_scaling"]["leading_edge_exposed_fraction"], .8)
+            self.assertEqual(t["atlas_probe"]["aux_exposed_fraction"], .8)
+            self.assertEqual(t["installed"], hardware.check_task(t, domain.installed(t["point"], t["config"]["geometry"])))
+            self.assertNotIn("cost_probe", t)
+            self.assertNotIn("nacelle_probe", t)
+
+    def test_native_geometry(self):
+        from problems.x57 import component_scaling as cs
+        t = self.task(1)
+        old = self.controls[1][0]["worker_result"]["metrics"]["component_scaling"]["components"]
+        props = []
+        for v in old:
+            d = v["applied_diameter_m"]
+            nac = NS(tag=v["tag"], diameter=d, segments=[NS(width=d, height=d)],
+                     areas=NS(wetted=v["full_loft_wetted_m2"]))
+            props.append(NS(tag=v["tag"], nacelle=nac, motor=NS(no_load_current=1., design_current=200.)))
+        evaluator = NS(_network=lambda config: NS(propulsors=props), rebuild_propulsors=lambda *args: None)
+        diag = {"component_scaling": {}, "propulsion_research":
+                self.controls[1][0]["worker_result"]["metrics"]["propulsion_research"]}
+        with patch.object(cs, "install_geometry", cs.install_geometry):
+            e.install(t)
+            cs.install_geometry(evaluator, diag, t["config"]["component_scaling"])
+            evaluator.rebuild_propulsors(None, None, t["candidate"]["discrete"], t["candidate"]["continuous"])
+            self.assertEqual([r["exposed_fraction"] for r in diag["component_scaling"]["components"]],
+                             [1., 1., .8, .8, .8, .8])
+            for v, p in zip(old, props):
+                expected = v["full_loft_wetted_m2"]*(.8 if p.tag.startswith("lift_prop_") else 1.)
+                self.assertAlmostEqual(expected, p.nacelle.areas.wetted)
+            with self.assertRaises(ValueError):
+                evaluator.rebuild_propulsors(None, None, t["candidate"]["discrete"], t["candidate"]["continuous"])
+        bad = deepcopy(t)
+        bad["atlas_probe"]["aux_exposed_fraction"] = .64
+        with self.assertRaises(ValueError):
+            e.install(bad)
+
+    def test_pipeline(self):
+        _, refs = self.controls
+        original = run.base.evaluate
+        def synthetic(t):
+            raw = deepcopy(refs[int(t["task"])-1]["worker_result"])
+            for item in raw["metrics"].get("component_scaling", {}).get("components", []):
+                if item["tag"].startswith("lift_prop_"):
+                    item.update(exposed_fraction=.8, nominal_exposed_fraction=1.,
+                                effective_wetted_m2=.8*item["full_loft_wetted_m2"])
+            return raw
+        def enrich(t, audit):
+            audit["phases"] = deepcopy(refs[int(t["task"])-1]["hardware"]["phases"])
+            for phase in audit["phases"]:
+                phase["aero"]["aux_wetted_m2"] *= .8
+        locks = NS(locked=lambda path: nullcontext())
+        with TemporaryDirectory() as tmp, patch.dict(sys.modules, {
+                "experiments.x57_five_method_paper.durable": locks}), redirect_stdout(io.StringIO()), \
+                patch.object(check, "synthetic", synthetic), \
+                patch.object(run.base, "evaluate", test_arch.Study.simulated_worker(enrich)):
+            out = Path(tmp)/"exposure"
+            out.mkdir()
+            def launch():
+                campaign = run.Campaign(out, self.plan, self.p, None, False)
+                campaign.source_rows = self.controls
+                campaign.run(64)
+            launch()
+            folder = out/"exposure-n48"
+            data = (folder/"calls.jsonl.gz").read_bytes()
+            with patch.object(run.base, "evaluate", original), patch.object(
+                    subprocess, "run", side_effect=AssertionError("Duplicate charge")):
+                launch()
+            self.assertEqual(data, (folder/"calls.jsonl.gz").read_bytes())
+            report = run.base.read(folder/"report.json")
+            self.assertEqual(report["dual_before"], report["dual_after"])
+            self.assertEqual((report["new_calls"], report["complete_pairs"], report["mean_delta_Wh"]), (48, 45, 0.))
+            self.assertFalse(report["errors"])
+            for name, n in (("matrix", 48), ("pairs", 48), ("holdout", 288), ("competition", 96)):
+                with (folder/(name+".csv")).open() as f:
+                    self.assertEqual(len(list(csv.DictReader(f))), n)
+            rows = list(map(json.loads, gzip.decompress(data).splitlines()))
+            self.assertTrue(all(r["score"] is None and r["feedback"]["optimization_loss"] is None for r in rows))
+            for index in (0, 42):
+                row = deepcopy(rows[index])
+                row["hardware"]["phases"][0]["aero"]["aux_wetted_m2"] /= .8
+                with self.assertRaises(ValueError):
+                    e.audit(refs[index], row)
+            bad = deepcopy(rows[0])
+            bad["worker_result"]["metrics"]["component_scaling"]["components"][0]["exposed_fraction"] = .8
+            with self.assertRaises(ValueError):
+                e.audit(refs[0], bad)

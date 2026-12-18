@@ -230,11 +230,13 @@ def cell(row, point, anchor, mode):
     motors = auxiliary(m["propulsion_research"]["components"])
     shapes = auxiliary(m["component_scaling"]["components"])
     require(motors.keys() == shapes.keys(), "Hardware identity mismatch")
+    fraction = row.get("atlas_probe", {}).get("aux_exposed_fraction", 1.)
+    require(fraction in (.8, 1.), "Unexpected auxiliary exposure")
     shapes_list = list(shapes.values())
     d = shapes_list[0]["applied_diameter_m"]
     wet = shapes_list[0]["effective_wetted_m2"]
     require(d > 0 and wet > 0 and all(math.isclose(v["applied_diameter_m"], d)
-            and math.isclose(v["effective_wetted_m2"], wet) and v["exposed_fraction"] == 1.
+            and math.isclose(v["effective_wetted_m2"], wet) and v["exposed_fraction"] == fraction
             for v in shapes_list), "Inconsistent geometry")
     if spec["nacelle_m"] is not None:
         require(math.isclose(d, spec["nacelle_m"]), "Nacelle diameter changed")
