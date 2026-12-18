@@ -116,12 +116,12 @@ def collect(native, candidate, evaluator, diag, settings, official, dual):
     return dict(status="ok", samples=samples)
 
 
-def install(task, audit):
+def install(task, audit, *, blocks=BLOCKS):
     from problems.x57 import simplified_powered_lift as lift
     slot = task["atlas_probe"]
     require(slot["liftmap"] and slot["variant"] in ("ref", "envelope"), "Unexpected lift task")
     native = lift.calculate
-    q.install(task, audit, blocks=BLOCKS)
+    q.install(task, audit, blocks=blocks)
     original = lift.calculate
 
     def calculate(candidate, evaluator, diag, settings, report):
