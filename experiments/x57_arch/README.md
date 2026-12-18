@@ -1,3 +1,62 @@
+# Case B 消融实验
+
+使用已有的四组消融和六个开发种子。完整方法统一记作 RA-LSBO。
+工作机从同一提交启动一次，连续计算到 64，分四次上传，节点之间不等待人工确认。
+本轮无需运行 P0.15 翼面积扫描、Case A 或外部对比。
+
+| 方法 | 运行标识 | 与完整方法的差异 |
+| --- | --- | --- |
+| RA-LSBO | RA-LSBO | 完整方法，沿用原信息共享和风险学习 |
+| A1 | no_partial_energy | 能量模型仅用完整任务，仍使用完成标签 |
+| A2 | local_risk | 按构型分支隔离完成、能量及五个工程裕度模型，保留性能共享 |
+| A3 | no_risk_head | 关闭完成概率权重，使用完整任务终端能量裕度，保留原生工程约束 |
+
+复用 x57_case_b_formal、x57_case_b_ablation 和 x57_case_b_sharing 的策略实现。
+每个种子的 8 个初始化点由四组共享，三类布局按 3/3/2 轮换。
+每个方法每个种子追加 56 次序贯评价，目标为最大化满足约束的 kg/kWh。
+首次启动会复用 8 条已校验的 P0 对照，仅重跑主辅资格点 003、006、009、012。
+资格数据不进入训练。每类布局至少有一次完整、未隔离的观测才进入优化。
+
+| 轨迹长度 | 累计优化评价 | 含 4 次资格复核的累计新增评价 |
+| ---: | ---: | ---: |
+| 16 | 240 | 244 |
+| 32 | 624 | 628 |
+| 48 | 1008 | 1012 |
+| 64 | 1392 | 1396 |
+
+沿用当前构型变量及范围。独立翼尖、独立前缘、主辅中的主桨和辅助桨短舱湿面积系数依次为
+1.0、0.8、0.8、0.8。主辅构型沿用已验证的总设计推力 630 N、辅助电机定容及折叠阻力模型。
+保留参考电机的功率和扭矩上限，超出定容范围的候选在派发前筛除，48 个原始初始化点全部通过。
+正式低速筛选沿用 Common、8° 和 31.4 m/s，独立电流分配 Current 仅记入主辅诊断。
+以正式任务的储能和可行性进行配对。主辅增升诊断的改善不能直接作为正式可行性收益。
+
+## 工作机启动
+
+在已有克隆根目录使用交接的完整 40 位提交号。保留原有工作树、物理快照和结果目录。
+
+```powershell
+$sha = '<40位代码提交号>'
+$work = 'D:\RA-LSBO\case-b-ablation-' + $sha.Substring(0,10)
+git fetch origin dev/x57-architecture-case-b-ablation
+if ($LASTEXITCODE) { throw 'Fetch failed' }
+if (!(Test-Path -LiteralPath $work)) {
+    git worktree add --detach $work $sha
+    if ($LASTEXITCODE) { throw 'Worktree failed' }
+}
+powershell.exe -NoProfile -File "$work\experiments\x57_arch\run_case_b_ablation.ps1" -ExpectedSha $sha
+if ($LASTEXITCODE) { throw 'Inspect Case B logs and receipts' }
+```
+
+- 启动器检查提交、物理快照、预算和四组策略的冷启动与暖启动。附加 -PrepareOnly 可只做这些检查。
+- 最多 12 个并发任务，每个进程单线程。调度器在同一条轨迹内逐点更新。优化入口用 --case B --stage ablation --workers 12 --until 64。
+- 结果保存在 D:\RA-LSBO\runs\x57-arch-b-ablation-<代码前10位>。每个节点上传到 results/x57-arch-b-ablation-<代码前10位>-n<N>，包含到该节点的累计历史。合并分析时不要重复累计。
+- 查看 paired.csv 中的 ra_lsbo_improvement_pct、共同可行配对数和单方可行数。结合 checkpoints.csv、branches.csv 与 trajectories.csv 判断不同布局的访问、可行性和最优值。
+- 网络异常时保留待上传队列，在后续节点及结束时重试。重启同一命令复用已结算任务。若有启动后未留下完整回执的任务，先检查对应 solver.log。四个远端提交核验通过后打印 VERIFIED_CASE_B_ABLATION 16 32 48 64。
+
+---
+
+以下为历史阶段与设计背景，当前启动以本页顶部为准。
+
 # Case B · P0.13 low-speed grid and hardware checks
 
 See [P0.12 replay and the 60-call P0.13 protocol](P013.md).
@@ -207,7 +266,6 @@ $py = 'C:\Users\pc\.conda\envs\Rcaide_vsp\python.exe'
 $entry = 'experiments\x57_arch\run.py'
 & $py -B -u $entry --case B --stage qualify --workers 12 --prepare-only
 & $py -B -u $entry --case B --stage qualify --workers 12
-& $py -B -u $entry --case B --stage ablation --workers 12 --until 16
 & $py -B -u $entry --case B --stage ablation --workers 12 --until 64
 & $py -B -u $entry --case B --stage external --workers 12 --until 64
 ```
@@ -285,7 +343,7 @@ are excluded from BO training and the paired budgets.
 
 For each of six development seeds the first eight screened points are common (3/3/2 rotated).
 The four-arm stage charges 240 calls through 16 and 1392 through 64, including 48 initial calls.
-Each new checkpoint after 16 adds 384. Direct is compared to three variants.
+Each new checkpoint after 16 adds 384. RA-LSBO is compared to three variants.
 
 | Arm | Changed mechanism |
 | --- | --- |
@@ -293,7 +351,7 @@ Each new checkpoint after 16 adds 384. Direct is compared to three variants.
 | local_risk | Isolate completion, energy and five engineering margin models by canonical branch. Performance representation stays shared. |
 | no_risk_head | Remove the completion weight and use exact completed terminal margins. Keep native engineering constraints. |
 
-The external stage reuses the same shared records and Direct trajectory from the completed
+The external stage reuses the same shared records and RA-LSBO trajectory from the completed
 ablation stage. LogCEI, SCBO, mixed GA and random search add 1344 calls. Use fresh
 independent seeds for subsequent confirmatory claims if this study guides model changes.
 
@@ -317,5 +375,5 @@ charged to the stage. External summaries additionally reference the ablation arc
   Sampled branch maxima alone do not identify local optima. Compare distinct competitive
   families and repeatability across seeds before claiming multiple optima.
 * seed-*.svg shows equal-scale wing and transverse rotor schematics for the initial and
-  current Direct best feasible designs. If the initial set lacks feasible designs,
+  current RA-LSBO best feasible designs. If the initial set lacks feasible designs,
   the left plot is an explicitly labelled unevaluated reference. These are not CAD exports.

@@ -11,7 +11,8 @@ import math
 from ra_lsbo.budget import digest
 
 require=mass.require
-ARMS=("direct","no_partial_energy","local_risk","no_risk_head")
+METHOD="RA-LSBO"
+ARMS=(METHOD,"no_partial_energy","local_risk","no_risk_head")
 EXTERNAL=model.ARMS[1:]
 
 
@@ -64,6 +65,8 @@ def record(task,proposal,receipt,raw,folder):
                                                                      payload_kg=task["payload_kg"])))
     row=model.record(task,old,receipt,raw,folder)
     row.update(candidate=task["point"],hardware=receipt["hardware"])
+    if "case_b_installation" in task:
+        row.update(case_b_installation=task["case_b_installation"], hardware_probe=task["hardware_probe"])
     if task.get("current_probe") or task.get("survey_probe"):
         row.update(diagnostic_only=True,score=None)
         if task.get("current_probe"):
@@ -91,6 +94,18 @@ def record(task,proposal,receipt,raw,folder):
     return row
 
 
+class RALSBO(model.Policy):
+    """Translate the public method name only at the frozen policy interface."""
+    def __init__(self,p,seed,initial,folder):
+        from experiments.x57_case_b_formal.cold_margin import BoundaryGP
+        super().__init__(p,model.DIRECT,seed,initial,folder)
+        self.engine.optimizer.cold_margin_factory=BoundaryGP
+
+    def tell(self,row):
+        require(row["arm"]==METHOD,"Wrong RA-LSBO trajectory")
+        super().tell(dict(row,arm=model.DIRECT))
+
+
 def policy(p,arm,seed,initial,folder):
     if arm=="local_risk":
         from experiments.x57_case_b_sharing.adapter import Arm
@@ -98,11 +113,9 @@ def policy(p,arm,seed,initial,folder):
     if arm in ARMS[1:]:
         from experiments.x57_case_b_ablation.adapter import Arm
         return Arm(p,arm,seed,initial,folder)
-    state=model.Policy(p,arm,seed,initial,folder)
-    if arm=="direct":
-        from experiments.x57_case_b_formal.cold_margin import BoundaryGP
-        state.engine.optimizer.cold_margin_factory=BoundaryGP
-    return state
+    if arm==METHOD:
+        return RALSBO(p,seed,initial,folder)
+    return model.Policy(p,arm,seed,initial,folder)
 
 
 def synthetic_phase(tag,cmd,count):
@@ -118,6 +131,9 @@ def fixture(p,seed,arm,pos,pick,cold):
     from .domain import layout
     from .physics import phase_command
     task=p.request(pick,"synthetic",seed,arm,pos)
+    if p.case=="B":
+        from . import hardware
+        task=hardware.case_b_task(task)
     raw=synthetic(task,pos%4==0,cold or pos%3==0)
     checks=expected(p.base,task)[task["design"]]
     ledger=checks[task["mode"]]
@@ -130,7 +146,10 @@ def fixture(p,seed,arm,pos,pick,cold):
         audit["segments"].append(dict(tag=tag,minimum_kg=m,maximum_kg=m))
         if aux:
             cmd=phase_command(tag,task["point"]["continuous"])
-            audit["phases"].append(synthetic_phase(tag,cmd,len(aux)))
+            phase=synthetic_phase(tag,cmd,len(aux))
+            if not cmd and "hardware_probe" in task:
+                phase["residual_CdA_m2"]=task["hardware_probe"]["folded_m2"]
+            audit["phases"].append(phase)
     result=validate(task,raw,audit,p.required_constraints,checks)
     result.update(start="0",finish="1",pid=1)
     return record(task,pick,result,raw,"synthetic")
@@ -161,6 +180,9 @@ def serve():
             torch.set_num_threads(1)
             torch.set_num_interop_threads(1)
         p=Problem(msg["physical"],Path(tmp)/"unused",msg["case"])
+        if p.case=="B":
+            from . import hardware
+            hardware.enable_motor_screen(p)
         require(p.schema_id==msg["schema_id"],"Worker schema mismatch")
         if "probe" in msg:
             result={k:smoke(p,msg["probe"],arm,k=="cold",tmp) for k in ("cold","warm")}

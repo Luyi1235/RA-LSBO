@@ -179,6 +179,12 @@ class Study(TestCase):
             point=task["point"]
             g,aux,_=domain.layout(point,task["config"]["geometry"])
             raw=synthetic(task)
+            if task["mode"]=="arch_B" and not any(k.endswith("_probe") and k!="hardware_probe" for k in task):
+                fraction=1. if point["discrete"]["prop_layout"]==domain.TIP else .8
+                tags=["propulsor_0","propulsor_1"]+[f"lift_prop_{i}" for i in range(len(aux))]
+                raw["metrics"]["component_scaling"]=dict(components=[
+                    dict(tag=t,nominal_exposed_fraction=1.,exposed_fraction=fraction,
+                         full_loft_wetted_m2=1.,effective_wetted_m2=fraction) for t in tags])
             clock=task["key"]
             m=expected[task["design"]][task["mode"]]
             base.write(folder/"request.json",task)
@@ -192,6 +198,11 @@ class Study(TestCase):
                 if aux:
                     cmd=physics.phase_command(tag,point["continuous"])
                     phase=synthetic_phase(tag,cmd,len(aux))
+                    if "case_b_installation" in task:
+                        phase["aero"]=dict(aux_wetted_m2=len(aux)*.8,main_wetted_m2=1.6,
+                                           wing_ref_m2=12.,vehicle_ref_m2=12.,nacelle_CdA_m2=.1,pylon_CdA_m2=0.)
+                        if not cmd:
+                            phase["residual_CdA_m2"]=task["hardware_probe"]["folded_m2"]
                     if not cmd and "cost_probe" in task:
                         phase["residual_CdA_m2"]=domain.stopped_area(point)*task["cost_probe"]["retain_drag"]
                     audit["phases"].append(phase)
@@ -245,6 +256,9 @@ class Study(TestCase):
                 report=base.read(archive/"report.json")
                 self.assertEqual(report["new_calls"],40 if stage=="ablation" else 32)
                 self.assertEqual(len(report["paired"]),3 if stage=="ablation" else 4)
+                self.assertEqual({r["method"] for r in report["paired"]},{"RA-LSBO"})
+                self.assertIn("RA-LSBO best feasible",(archive/f"seed-{SEEDS[0]}.svg").read_text())
+                self.assertEqual({r["arm"] for r in report["summary"]},{"RA-LSBO",*plan["arms"]})
                 ET.parse(archive/f"seed-{SEEDS[0]}.svg")
                 self.assertGreater((archive/"boundary.csv").stat().st_size,100)
 

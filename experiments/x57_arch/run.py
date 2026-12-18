@@ -7,7 +7,7 @@ sys.path.insert(0,str(ENTRY.parents[2]))
 from experiments.x57_case_b_formal import run as core
 from experiments.x57_arch import physics, analysis, recheck, allocation, cost, nacelle, current, hardware, survey, validation, atlas, exposure, refinement, liftmap, area_trade
 from experiments.x57_arch.domain import Problem, LAYOUTS, ASSUMPTIONS, expected, roster, TC
-from experiments.x57_arch.policies import ARMS, EXTERNAL, validate, record, serve
+from experiments.x57_arch.policies import METHOD, ARMS, EXTERNAL, validate, record, serve
 from experiments.x57_case_b_formal.results import table
 from experiments.x57_case_b_formal.model import SEEDS, INITIAL, NODES, END, require
 from experiments.x57_case_b_formal.service import service
@@ -25,6 +25,12 @@ base=core.base
 if __name__=="__main__" and sys.argv[1:2]==["--worker"]:
     def setup(request,audit):
         physics.install(request,audit)
+        if "case_b_installation" in request:
+            from problems.x57 import component_scaling
+            nacelle.install_wetted(component_scaling, request["point"]["discrete"]["lift_count"],
+                                   exposure.FRACTION, verify_loft=True, include_main=True)
+            current.install(audit)
+            return
         if request.get("allocation_probe"):
             allocation.install()
         if request.get("atlas_probe", {}).get("area_trade"):
@@ -76,6 +82,14 @@ def plan_for(p,code,stage,workers):
               seeds=SEEDS,arms=arms,initial=INITIAL,total_budget=END,checkpoints=NODES,
               expected_calls=len(SEEDS)*((INITIAL if stage=="ablation" else 0)+len(arms)*(END-INITIAL)),
               lsbo={f.name:sha256(f) for f in sorted((p.base/"lsbo").glob("*.py"))})
+    if p.case=="B" and stage in ("qualify","ablation","external"):
+        require(p.config["component_scaling"]["leading_edge_exposed_fraction"]==exposure.FRACTION
+                and p.config["simplified_powered_lift"]["reference_alpha_deg"]==8.,
+                "Unexpected Case B physics")
+        plan["case_b_installation"]=hardware.CASE_B
+    if stage=="ablation":
+        plan["method_labels"]=dict(zip(ARMS,(METHOD,"A1","A2","A3")))
+        plan["calls_by_checkpoint"]={str(n):len(SEEDS)*(INITIAL+len(arms)*(n-INITIAL)) for n in NODES}
     if stage in ("cost","nacelle"):
         points=cost.matrix(plan,p,probes(p)[5])
         plan.update(seeds=[0],initial=0,total_budget=12,expected_calls=12,checkpoints=[12],
@@ -163,6 +177,9 @@ def publish(folder,plan,files):
 
 def request_for(p,plan,s,arm,i,pick):
     task=p.request(pick,plan["code"],s,arm,i)
+    if "case_b_installation" in plan:
+        require(plan["case_b_installation"]==hardware.CASE_B, "Changed Case B installation")
+        return hardware.case_b_task(task)
     if plan["stage"]=="allocation":
         task["allocation_probe"]=True
     elif plan["stage"] in ("atlas","refinement","liftmap","area",*exposure.STAGES):
@@ -182,6 +199,15 @@ def request_for(p,plan,s,arm,i,pick):
     return task
 
 
+def checked_record(plan, task, pick, receipt, raw, folder):
+    row=record(task,pick,receipt,raw,folder)
+    if "case_b_installation" in plan:
+        refinement.installation(row)
+        require(not row.get("diagnostic_only") and row["score"]==row["kg_per_kWh"],
+                "Case B feedback lost")
+    return row
+
+
 def verified(root,p,plan,s,arm,i):
     f=root/"tasks"/str(s)/arm/f"{i:03d}"
     pick=base.read(f/"selection.json")
@@ -192,7 +218,7 @@ def verified(root,p,plan,s,arm,i):
             "Unverified task identity")
     r=validate(task,raw,audit,p.required_constraints,expected(p.base,task)[task["design"]])
     r.update(start=start["start"],finish=audit["finish"],pid=start["pid"])
-    row=record(task,pick,r,raw,f)
+    row=checked_record(plan,task,pick,r,raw,f)
     row["response_sha256"]=audit["response_sha256"]
     require(row==base.read(f/"row.json") and r==base.read(f/"settled.json"),"Changed row")
     if arm=="shared":
@@ -237,7 +263,7 @@ class Campaign(core.Campaign):
             base.write(path,pick)
         receipt=base.evaluate(parent,task,self.p.required_constraints,expected(self.p.base,task),
                               self.stop,entry=ENTRY,validator=validate)
-        row=record(task,pick,receipt,base.read(folder/"response.json"),folder)
+        row=checked_record(self.plan,task,pick,receipt,base.read(folder/"response.json"),folder)
         row["response_sha256"]=sha256(folder/"response.json")
         core.pin(folder/"row.json",row)
         with self.guard:
@@ -360,8 +386,8 @@ class Campaign(core.Campaign):
             shared=[verified(self.comparison,self.p,self.plan,s,"shared",i) for i in range(1,9)]
             if self.stage=="ablation":
                 rows+=shared
-            for a in (self.arms if self.stage=="ablation" else ("direct",*self.arms)):
-                owner=self.comparison if a=="direct" else self.out
+            for a in (self.arms if self.stage=="ablation" else (METHOD,*self.arms)):
+                owner=self.comparison if a==METHOD else self.out
                 paid=[verified(owner,self.p,self.plan,s,a,i) for i in range(9,n+1)]
                 if a in self.arms:
                     rows+=paid
@@ -378,20 +404,20 @@ class Campaign(core.Campaign):
                     traces.append(dict(seed=s,arm=a,evaluation=j+1,layout=r["candidate"]["discrete"]["prop_layout"],
                                        outcome=r["feedback"]["outcome"],best=abs(top["score"]) if top else None,
                                        value=abs(r["score"]) if r["score"] is not None else None))
-                if a=="direct":
+                if a==METHOD:
                     left=analysis.best(shared)
                     right=analysis.best(history)
                     files[f"seed-{s}.svg"]=analysis.drawing(self.p,[
                         (("Initial best feasible",left["candidate"]) if left else
                          ("Reference geometry (not evaluated)",self.p.space.default().to_dict())),
-                        (f"Direct best feasible at {n}",right and right["candidate"])])
+                        (f"{METHOD} best feasible at {n}",right and right["candidate"])])
         require(len(rows)==len(SEEDS)*((8 if self.stage=="ablation" else 0)+len(self.arms)*(n-8)),
                 "Wrong worker count")
         paired=analysis.pairs(stats,self.p.case)
         files.update({"checkpoints.csv":stats,"paired.csv":paired,"boundary.csv":dist,
                       "branches.csv":branches,"trajectories.csv":traces})
         self.save(n,dict(checkpoint=n,summary=stats,paired=paired,
-                         direct_source=self.comparison.name,unit=self.plan["units"]),rows,files)
+                         ra_lsbo_source=self.comparison.name,unit=self.plan["units"]),rows,files)
 
     def run(self,stop):
         if self.stage not in ("qualify","allocation","cost","nacelle","current","hardware","survey","validation","atlas","refinement","liftmap","area",*exposure.STAGES):
@@ -522,6 +548,12 @@ def main():
     with locked(out/"coordinator.lock"):
         p=Problem(base.PHYSICAL,out/"unused",args.case)
         plan=plan_for(p,code,args.stage,args.workers)
+        if "case_b_installation" in plan:
+            # Preserve the original shared roster. Screen new proposals before dispatch.
+            hardware.enable_motor_screen(p)
+            for s,data in plan["rosters"].items():
+                for i,x in enumerate(data["points"],1):
+                    request_for(p,plan,int(s),"shared",i,dict(candidate=x))
         reused=None
         if args.stage == "area":
             reused=area_trade.controls(plan,p,core.HOME)
@@ -557,11 +589,16 @@ def main():
         core.pin(out/"plan.json",plan)
         print("VERIFIED_X57_ARCH_PLAN",plan["expected_calls"],flush=True)
         if args.prepare_only:
+            if args.stage=="ablation" and args.case=="B":
+                dry=Campaign(out,plan,p,args.external_python,False)
+                dry.jobs([(f"smoke/{a}",dry.check,(a,)) for a in dry.arms])
+                print("VERIFIED_CASE_B_POLICIES", *dry.arms, flush=True)
             return
         if args.stage not in ("qualify","allocation","cost","nacelle","current","hardware","survey","validation","atlas","refinement","liftmap","area",*exposure.STAGES):
             name=out.name.replace("-"+args.stage+"-","-qualify-")
             gate=base.read(out.parent/name/(name+"-n12")/"report.json")
-            require(gate["code"]==code and gate["qualified"],"Physical qualification missing")
+            require(gate["code"]==code and gate["qualified"] and gate["case"]==args.case
+                    and gate["stage"]=="qualify","Physical qualification missing")
         if args.stage=="external":
             name=out.name.replace("-external-","-ablation-")
             finished=base.read(out.parent/name/(name+"-n64")/"report.json")

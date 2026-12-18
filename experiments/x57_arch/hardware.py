@@ -108,6 +108,10 @@ def envelope_model(point):
     return _size(point, None, "joint", SPEC["matched_total_N"], diameter=c["lift_diameter"])
 
 
+def _motor_factor(power, torque):
+    return SPEC["sizing_factor"]*max(torque/SPEC["motor_Nm"], power/SPEC["motor_W"])
+
+
 def _size(point, anchor, mode, total=None, *, diameter=None):
     matched, revised = MODES[mode]
     c, n = point["continuous"], point["discrete"]["lift_count"]
@@ -115,7 +119,7 @@ def _size(point, anchor, mode, total=None, *, diameter=None):
         total = SPEC["matched_total_N"] if matched else SPEC["reference_N"]*n
     power = power_estimate(total/n, diameter)
     torque = power/(c["lift_rpm"]*math.pi/30)
-    factor = SPEC["sizing_factor"]*max(torque/SPEC["motor_Nm"], power/SPEC["motor_W"]) if revised else 1.
+    factor = _motor_factor(power, torque) if revised else 1.
     require(0 < factor <= 1., "Outside reference motor size")
     return dict(anchor=anchor, mode=mode, revised=revised, total_N=total, each_N=total/n,
                 predicted_W=power, predicted_Nm=torque, motor_each_kg=SPEC["motor_kg"]*factor,
@@ -147,7 +151,46 @@ def task_for(task, i):
                 installed=installation(task["installed"], task["point"], spec))
 
 
+# Common evaluator for qualification, ablation and subsequent external replay.
+CASE_B = dict(wingtip_fraction=1., leading_edge_fraction=.8, main_exposed_fraction=.8,
+              aux_exposed_fraction=.8, total_N=SPEC["matched_total_N"], sizing="envelope",
+              official="common", reference_alpha_deg=8., current="diagnostic_only")
+
+
+def enable_motor_screen(p):
+    """Enforce the existing reference motor limit before any online evaluation."""
+    require(p.case == "B", "Wrong case for auxiliary motor sizing")
+    native = p.problem.precheck
+
+    def screen(candidate):
+        checks = native(candidate)
+        x = p.space.canonical(candidate)
+        if x.discrete["prop_layout"] == domain.DUAL:
+            power = power_estimate(CASE_B["total_N"]/x.discrete["lift_count"], x.continuous["lift_diameter"])
+            ratio = _motor_factor(power, power/(x.continuous["lift_rpm"]*math.pi/30))
+            if ratio > 1.:
+                return dict(checks, auxiliary_motor_size=ratio-1.)
+        return checks
+    p.problem.precheck = screen
+
+
+def case_b_task(task):
+    require(task["mode"] == "arch_B" and not any(k.endswith("_probe") for k in task),
+            "Unexpected diagnostic treatment in Case B")
+    x = task["point"]
+    if x["discrete"]["prop_layout"] != domain.DUAL:
+        return task
+    spec = envelope_model(x)
+    return dict(task, case_b_installation=CASE_B, hardware_probe=spec,
+                installed=installation(task["installed"], x, spec))
+
+
 def check_task(task, nominal):
+    if "case_b_installation" in task:
+        original = {k:v for k,v in task.items() if k not in ("hardware_probe", "case_b_installation")}
+        expected = case_b_task(dict(original, installed=nominal))
+        require(task == expected, "Changed Case B installation")
+        return expected["installed"]
     if "hardware_probe" not in task:
         return nominal
     expected = task_for(dict(task, installed=nominal), int(task["task"]))

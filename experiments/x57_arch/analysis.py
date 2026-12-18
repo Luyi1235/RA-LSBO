@@ -2,6 +2,7 @@
 from math import radians, tan
 from statistics import mean
 from .domain import layout
+from .policies import METHOD
 
 
 def edges(p,point):
@@ -67,19 +68,22 @@ def branch_summary(p,rows):
 
 
 def pairs(summary,case):
-    by={(r["arm"],r["n"],r["seed"]):r for r in summary}
+    # Accept archived summaries without renaming their files or changing them in place.
+    by={(METHOD if r["arm"]=="direct" else r["arm"],r["n"],r["seed"]):r for r in summary}
+    if len(by)!=len(summary):
+        raise ValueError("Duplicate method, checkpoint and seed")
     out=[]
-    for a,n in sorted({k[:2] for k in by if k[0]!="direct"}):
-        records=[(by["direct",n,s],v) for (arm,m,s),v in by.items() if a==arm and n==m]
+    for a,n in sorted({k[:2] for k in by if k[0]!=METHOD}):
+        records=[(by[METHOD,n,s],v) for (arm,m,s),v in by.items() if a==arm and n==m]
         v=[(l["best_value"],r["best_value"]) for l,r in records if l["best_value"] and r["best_value"]]
         diff=[(1 if case=="B" else -1)*(x-y)/y*100 for x,y in v]
-        out.append(dict(control=a,n=n,pairs=len(v),unpaired=len(records)-len(v),
+        out.append(dict(method=METHOD,control=a,n=n,pairs=len(v),unpaired=len(records)-len(v),
                         wins=sum(d>1e-9 for d in diff),losses=sum(d< -1e-9 for d in diff),
                         ties=sum(abs(d)<=1e-9 for d in diff),
-                        direct_mean_paired=mean(x for x,y in v) if v else None,
+                        ra_lsbo_mean_paired=mean(x for x,y in v) if v else None,
                         control_mean_paired=mean(y for x,y in v) if v else None,
-                        direct_improvement_pct=mean(diff) if v else None,
-                        direct_only=sum(bool(x["best_value"] and not y["best_value"]) for x,y in records),
+                        ra_lsbo_improvement_pct=mean(diff) if v else None,
+                        ra_lsbo_only=sum(bool(x["best_value"] and not y["best_value"]) for x,y in records),
                         control_only=sum(bool(y["best_value"] and not x["best_value"]) for x,y in records)))
     return out
 

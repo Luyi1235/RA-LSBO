@@ -170,7 +170,7 @@ def observe(seg, task):
     ratio = None if any(x is None for x in ref) else max(
         abs(mean(x)/(math.pi*float(n.diameter)**2/4)-1) for n,x in zip(group,ref))
     extra = {}
-    if "main_exposed_fraction" in task.get("atlas_probe", {}):
+    if "case_b_installation" in task or "main_exposed_fraction" in task.get("atlas_probe", {}):
         mains = [p for net in v.networks for p in net.propulsors if not p.tag.startswith("lift_prop_")]
         require(len(mains) == 2 and {p.tag for p in mains} == {"propulsor_0", "propulsor_1"},
                 "Missing wingtip pair in trim")
