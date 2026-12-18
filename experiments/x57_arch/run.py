@@ -105,7 +105,7 @@ def plan_for(p,code,stage,workers):
     for s,data in plan["rosters"].items():
         keys=[p.request(dict(candidate=c),code,int(s),"shared",i)["candidate_id"]
               for i,c in enumerate(data["points"],1)]
-        if stage in ("atlas","exposure","combined"):
+        if stage in ("atlas",*exposure.STAGES):
             keys=[slot["physical_id"] for slot in plan["slots"]]
         if stage=="validation":
             keys=[(key,validation.variant(i)) for i,key in enumerate(keys,1)]
@@ -150,7 +150,7 @@ def request_for(p,plan,s,arm,i,pick):
     task=p.request(pick,plan["code"],s,arm,i)
     if plan["stage"]=="allocation":
         task["allocation_probe"]=True
-    elif plan["stage"] in ("atlas","exposure","combined"):
+    elif plan["stage"] in ("atlas",*exposure.STAGES):
         task=atlas.task_for(task,plan,i)
     elif plan["stage"]=="validation":
         task=validation.task_for(task,i)
@@ -379,7 +379,7 @@ class Campaign(core.Campaign):
                          direct_source=self.comparison.name,unit=self.plan["units"]),rows,files)
 
     def run(self,stop):
-        if self.stage not in ("qualify","allocation","cost","nacelle","current","hardware","survey","validation","atlas","exposure","combined"):
+        if self.stage not in ("qualify","allocation","cost","nacelle","current","hardware","survey","validation","atlas",*exposure.STAGES):
             target=len(SEEDS)*((INITIAL if self.stage=="ablation" else 0)+len(self.arms)*(stop-INITIAL))
             self.total=max(target,self.before)
             print("Stage target",target,"through",stop,"of",END,flush=True)
@@ -405,7 +405,7 @@ class Campaign(core.Campaign):
             self.save(12,report,rows,{**files,**recheck.diagnostics(rows)})
             print("Complete mass/drag blocks:",report["complete_blocks"],"/ 4",flush=True)
         elif self.stage in exposure.STAGES:
-            n=exposure.COUNT
+            n=exposure.count(self.stage)
             self.jobs([(f"{self.stage}/{i}",self.init_point,(0,i)) for i in range(1,n+1)])
             rows=[verified(self.out,self.p,self.plan,0,"shared",i) for i in range(1,n+1)]
             report,files=exposure.summarize(self.plan,self.p,self.source_rows,rows)
@@ -479,7 +479,7 @@ def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--workers",type=int,choices=range(1,13),default=12)
     parser.add_argument("--case",choices=("A","B"),default="B")
-    parser.add_argument("--stage",choices=("qualify","allocation","cost","nacelle","current","hardware","survey","validation","atlas","exposure","combined","ablation","external"),default="qualify")
+    parser.add_argument("--stage",choices=("qualify","allocation","cost","nacelle","current","hardware","survey","validation","atlas",*exposure.STAGES,"ablation","external"),default="qualify")
     parser.add_argument("--until",type=int,choices=NODES,default=64)
     parser.add_argument("--prepare-only",action="store_true")
     parser.add_argument("--no-push",action="store_true")
@@ -498,7 +498,7 @@ def main():
         reused=None
         if args.stage in exposure.STAGES:
             reused=exposure.controls(plan,p,core.HOME)
-            print("P0.9 verified. 48 paired dual calls.",plan["exposure"],flush=True)
+            print("P0.9 verified.",plan["expected_calls"],"paired dual calls.",plan["exposure"],flush=True)
         if args.stage=="validation":
             old=plan_for(p,validation.CODE,"survey",12)
             validation.attach(plan,p,old,survey.load(core.HOME),validation.load(core.HOME))
@@ -522,7 +522,7 @@ def main():
         print("VERIFIED_X57_ARCH_PLAN",plan["expected_calls"],flush=True)
         if args.prepare_only:
             return
-        if args.stage not in ("qualify","allocation","cost","nacelle","current","hardware","survey","validation","atlas","exposure","combined"):
+        if args.stage not in ("qualify","allocation","cost","nacelle","current","hardware","survey","validation","atlas",*exposure.STAGES):
             name=out.name.replace("-"+args.stage+"-","-qualify-")
             gate=base.read(out.parent/name/(name+"-n12")/"report.json")
             require(gate["code"]==code and gate["qualified"],"Physical qualification missing")

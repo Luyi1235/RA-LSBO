@@ -31,6 +31,10 @@ TIP, DEP, DUAL = atlas.LAYOUTS
 def archive(n, root):
     stage, sha, signature = ARCHIVES[n]
     folder = f"x57-arch-b-{stage}-098cee2ca1-n{n}"
+    return read_archive(n, root, folder, sha, signature)
+
+
+def read_archive(n, root, folder, sha, signature):
     def read(name):
         path = root/folder/name
         if path.exists():

@@ -1,4 +1,4 @@
-"""P0.10 / P0.11 offline checks. Synthetic changes to archived receipts are not energy predictions."""
+"""P0.10–P0.12 offline checks. Synthetic changes to archived receipts are not energy predictions."""
 from contextlib import nullcontext, redirect_stdout
 from copy import deepcopy
 import csv
@@ -21,6 +21,8 @@ from . import domain, exposure as e, hardware, run, test_arch
 class Exposure(TestCase):
     stage = "exposure"
     main = 1.
+    calls, complete, passes = 48, 45, 7
+    period = "P0.10"
 
     @classmethod
     def setUpClass(cls):
@@ -33,10 +35,11 @@ class Exposure(TestCase):
         return run.request_for(self.p, self.plan, 0, "shared", i, dict(candidate=x))
 
     def test_contract(self):
-        self.assertEqual(self.plan["expected_calls"], 48)
+        self.assertEqual(self.plan["expected_calls"], self.calls)
         self.assertFalse(self.plan["arms"])
-        self.assertEqual(len(self.controls[0]), 144)
-        self.assertEqual(e.scores(self.controls[0], self.plan["chosen"])[0]["screened"], 7)
+        self.assertEqual(len(self.controls[0]), self.calls*3)
+        selected = None if self.stage == "breadth" else self.plan["chosen"]
+        self.assertEqual(e.scores(self.controls[0], selected)[0]["screened"], self.passes)
         with self.assertRaises(ValueError):
             run.plan_for(run.Problem(FROZEN, "unused", "A"), "offline", self.stage, 12)
         for i, ref in enumerate(self.controls[1], 1):
@@ -83,6 +86,7 @@ class Exposure(TestCase):
 
     def test_pipeline(self):
         _, refs = self.controls
+        areas = {r["atlas_probe"]["variant"]: e.main_area(r) for r in refs if r["feedback"]["completion"]}
         original = run.base.evaluate
         def synthetic(t):
             raw = deepcopy(refs[int(t["task"])-1]["worker_result"])
@@ -96,7 +100,7 @@ class Exposure(TestCase):
             for phase in audit["phases"]:
                 phase["aero"]["aux_wetted_m2"] *= .8
                 if self.main == .8:
-                    phase["aero"]["main_wetted_m2"] = .8*e.main_area(refs[(int(t["task"])-1) % 3])
+                    phase["aero"]["main_wetted_m2"] = .8*areas[t["atlas_probe"]["variant"]]
         locks = NS(locked=lambda path: nullcontext())
         with TemporaryDirectory() as tmp, patch.dict(sys.modules, {
                 "experiments.x57_five_method_paper.durable": locks}), redirect_stdout(io.StringIO()), \
@@ -109,7 +113,7 @@ class Exposure(TestCase):
                 campaign.source_rows = self.controls
                 campaign.run(64)
             launch()
-            folder = out/(self.stage+"-n48")
+            folder = out/(self.stage+"-n"+str(self.calls))
             data = (folder/"calls.jsonl.gz").read_bytes()
             with patch.object(run.base, "evaluate", original), patch.object(
                     subprocess, "run", side_effect=AssertionError("Duplicate charge")):
@@ -117,27 +121,33 @@ class Exposure(TestCase):
             self.assertEqual(data, (folder/"calls.jsonl.gz").read_bytes())
             report = run.base.read(folder/"report.json")
             self.assertEqual(report["dual_before"], report["dual_after"])
-            self.assertEqual((report["new_calls"], report["complete_pairs"], report["mean_delta_Wh"]), (48, 45, 0.))
+            self.assertEqual((report["new_calls"], report["complete_pairs"], report["mean_delta_Wh"]), (self.calls, self.complete, 0.))
             self.assertFalse(report["errors"])
             if self.main == .8:
-                self.assertEqual(report["reused_controls"], 96)
+                self.assertEqual(report["reused_controls"], self.calls*2)
                 with (folder/"competition.csv").open() as f:
-                    self.assertEqual({v["period"] for v in csv.DictReader(f)}, {"P0.9", "P0.11"})
-            for name, n in (("matrix", 48), ("pairs", 48), ("holdout", 288), ("competition", 96)):
+                    self.assertEqual({v["period"] for v in csv.DictReader(f)}, {"P0.9", self.period})
+            if self.stage == "breadth":
+                self.assertEqual(report["coverage_before"], report["coverage_after"])
+                self.assertEqual(report["coverage_after"]["screened"]["dual_without_tip"], [26,27,38,42,48,66])
+                self.assertFalse(report["coverage_after"]["official_usable"]["dual_without_tip"])
+            extra = ("coverage", 432) if self.stage == "breadth" else ("holdout", 288)
+            for name, n in (("matrix", self.calls), ("pairs", self.calls), extra,
+                            ("competition", 432 if self.stage == "breadth" else 96)):
                 with (folder/(name+".csv")).open() as f:
                     self.assertEqual(len(list(csv.DictReader(f))), n)
             rows = list(map(json.loads, gzip.decompress(data).splitlines()))
             self.assertTrue(all(r["score"] is None and r["feedback"]["optimization_loss"] is None for r in rows))
-            for index in (0, 42):
+            for index in (0, next(j for j, v in enumerate(refs) if not v["feedback"]["completion"])):
                 row = deepcopy(rows[index])
                 row["hardware"]["phases"][0]["aero"]["aux_wetted_m2"] /= .8
                 with self.assertRaises(ValueError):
-                    e.audit(refs[index], row, reference_main=e.main_area(refs[index % 3]))
+                    e.audit(refs[index], row, reference_main=areas[refs[index]["atlas_probe"]["variant"]])
                 if self.main == .8:
                     row = deepcopy(rows[index])
                     row["hardware"]["phases"][0]["aero"]["main_wetted_m2"] /= .8
                     with self.assertRaises(ValueError):
-                        e.audit(refs[index], row, reference_main=e.main_area(refs[index % 3]))
+                        e.audit(refs[index], row, reference_main=areas[refs[index]["atlas_probe"]["variant"]])
             bad = deepcopy(rows[0])
             bad["worker_result"]["metrics"]["component_scaling"]["components"][0]["exposed_fraction"] = 1. if self.main == .8 else .8
             with self.assertRaises(ValueError):
@@ -146,6 +156,7 @@ class Exposure(TestCase):
 
 class Combined(Exposure):
     stage = "combined"
+    period = "P0.11"
     main = .8
 
     def test_guard(self):
@@ -181,3 +192,34 @@ class Combined(Exposure):
         props.pop(0)
         with self.assertRaises(ValueError):
             nacelle.observe(seg, t)
+
+
+class Breadth(Combined):
+    stage = "breadth"
+    period = "P0.12"
+    calls, complete, passes = 72, 52, 29
+
+    def test_nominal(self):
+        for i, s in enumerate(self.plan["slots"], 1):
+            self.assertEqual((s["block"], s["p09_i"], s["variant"]), (i, 3*i, "ref"))
+        for key, value in (("variant", "light"), ("p09_i", 6), ("nominal_panel", False)):
+            task = deepcopy(self.task(1))
+            task["atlas_probe"][key] = value
+            with self.assertRaises(ValueError):
+                e.install(task)
+
+    def test_comparison(self):
+        from . import breadth
+        cells = deepcopy(self.controls[0])
+        t, _, u = cells[:3]
+        self.assertTrue(t["screened"] and u["screened"])
+        u["kg_per_kWh"] = t["kg_per_kWh"]*1.02
+        summary, details = breadth.compare(cells)
+        self.assertEqual(summary["screened"]["dual_beats_tip"], 1)
+        self.assertAlmostEqual(details[0]["dual_vs_tip_pct"], 2.)
+        u["screened"] = False
+        summary, details = breadth.compare(cells)
+        self.assertIn(1, summary["screened"]["tip_without_dual"])
+        self.assertIsNone(details[144]["dual_vs_tip_pct"])
+        with self.assertRaises(ValueError):
+            breadth.compare(cells[:-1])

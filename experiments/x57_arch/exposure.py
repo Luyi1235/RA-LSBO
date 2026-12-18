@@ -1,4 +1,4 @@
-"""P0.10 and P0.11 paired Case B nacelle treatments on P0.9 confirmation designs."""
+"""Paired Case B nacelle treatments on the P0.9 confirmation and nominal designs."""
 import gzip
 from hashlib import sha256
 import io
@@ -18,12 +18,17 @@ HASHES = {"plan.json": "83c251c8727f9d93ccc5a1d468f42fbdac6bdef4d3c53014e1fa8e43
           "calls.jsonl.gz": "5f4937b11fd03c978c2b635fe607d4fd802cb6129b9a350b5e47f2453754c3c1"}
 FRACTION = .8
 COUNT = 48
-STAGES = {"exposure": "P0.10", "combined": "P0.11"}
+STAGES = {"exposure": "P0.10", "combined": "P0.11", "breadth": "P0.12"}
 SPEC = dict(source=SOURCE, sha256=HASHES, auxiliary_exposed_fraction=FRACTION,
             main_exposed_fraction=1., diagnostic_only=True, historical_rows=144)
 COMBINED = dict(SPEC, main_exposed_fraction=FRACTION, wingtip_fraction=1.,
                 leading_edge_fraction=FRACTION, interpretation="empirical_integration_and_slipstream_proxy")
-SPECS = {"exposure": SPEC, "combined": COMBINED}
+BREADTH = dict(COMBINED, historical_rows=216, variant="ref", blocks=[1, 72])
+SPECS = {"exposure": SPEC, "combined": COMBINED, "breadth": BREADTH}
+
+
+def count(stage):
+    return 72 if stage == "breadth" else COUNT
 
 
 def read(home, name):
@@ -40,9 +45,13 @@ def build(plan, p, home):
     require(plan["stage"] in STAGES and p.case == old["case"] == "B"
             and all(digest(plan[k]) == digest(old[k]) for k in ("config", "variables", "section_tc", "assumptions"))
             and digest(old["atlas"]) == digest(atlas.SPEC), "Changed physical contract")
+    stage = plan["stage"]
+    broad = stage == "breadth"
+    n = count(stage)
     slots, points = [], []
-    for i, v in enumerate(old["slots"], 1):
-        if v["layout"] != domain.DUAL or v["block"] <= 72:
+    start, stop = (0, 216) if broad else (504, 648)
+    for i, v in enumerate(old["slots"][start:stop], start+1):
+        if v["layout"] != domain.DUAL:
             continue
         x = old["rosters"]["0"]["points"][i-1]
         require(x["discrete"]["lift_count"] == 4 and p.canonical(x) == x and
@@ -50,21 +59,31 @@ def build(plan, p, home):
                 "Invalid paired geometry")
         points.append(x)
         slots.append(dict(v, p09_i=i, aux_exposed_fraction=FRACTION))
-        if plan["stage"] == "combined":
+        if stage != "exposure":
             slots[-1].update(main_exposed_fraction=FRACTION)
-    chosen = old["decision"]["chosen"]
-    require(len(slots) == COUNT and [(s["block"], s["variant"]) for s in slots] ==
-            [(k, name) for k in range(73, 89) for name in chosen[domain.DUAL]], "Invalid holdout")
-    plan.update(seeds=[0], initial=0, total_budget=COUNT, expected_calls=COUNT, checkpoints=[COUNT],
+        if broad:
+            slots[-1]["nominal_panel"] = True
+    chosen = None if broad else old["decision"]["chosen"]
+    expected = ([(k, "ref") for k in range(1, 73)] if broad else
+                [(k, name) for k in range(73, 89) for name in chosen[domain.DUAL]])
+    require(len(slots) == n and [(s["block"], s["variant"]) for s in slots] == expected,
+            "Invalid paired panel")
+    plan.update(seeds=[0], initial=0, total_budget=n, expected_calls=n, checkpoints=[n],
                 rosters={"0": dict(points=points)}, slots=slots, exposure=SPECS[plan["stage"]].copy(), direction="diagnostic",
-                blocks=old["blocks"], chosen=chosen)
+                blocks=old["blocks"][:72] if broad else old["blocks"], chosen=chosen)
 
 
 def install(task):
     from problems.x57 import component_scaling
     slot = task["atlas_probe"]
+    if slot.get("nominal_panel"):
+        require(1 <= slot["block"] <= 72 and slot["variant"] == "ref"
+                and int(task["task"]) == slot["block"] and slot["p09_i"] == 3*slot["block"]
+                and slot.get("main_exposed_fraction") == FRACTION, "Unexpected nominal treatment")
+    else:
+        require(73 <= slot["block"] <= 88, "Outside confirmation panel")
     require(task["mode"] == "arch_B" and slot["layout"] == task["point"]["discrete"]["prop_layout"]
-            == domain.DUAL and slot["aux_exposed_fraction"] == FRACTION and 73 <= slot["block"] <= 88
+            == domain.DUAL and slot["aux_exposed_fraction"] == FRACTION
             and task["hardware_probe"] == hardware.atlas_model(task["point"], slot["variant"])
             and "cost_probe" not in task and "nacelle_probe" not in task, "Invalid exposure treatment")
     combined = "main_exposed_fraction" in slot
@@ -77,22 +96,32 @@ def controls(plan, p, home):
     old = json.loads(read(home, "plan.json"))
     with gzip.open(io.BytesIO(read(home, "calls.jsonl.gz"))) as stream:
         rows = list(map(json.loads, stream))
-    require(len(rows) == 648 and plan["exposure"] == SPECS[plan["stage"]] and plan["chosen"] == old["decision"]["chosen"],
+    require(len(rows) == 648 and plan["exposure"] == SPECS[plan["stage"]] and len(plan["slots"]) == count(plan["stage"]),
             "Wrong reference campaign")
-    if plan["stage"] == "combined":
-        for r in rows[504:]:
+    panel = slice(0, 216) if plan["stage"] == "breadth" else slice(504, 648)
+    if plan["stage"] != "exposure":
+        for r in rows[panel]:
             layout = r["atlas_probe"]["layout"]
             if r["feedback"]["completion"]:
                 shapes = r["worker_result"]["metrics"]["component_scaling"]["components"]
                 target = FRACTION if layout == domain.DEP else 1.
                 require(shapes and all(s["exposed_fraction"] == target for s in shapes),
                         "Wrong P0.9 control fractions")
-    cells = atlas.observe(old, p, rows)[0]
-    require(atlas.select(cells[:504])[0] == plan["chosen"], "P0.9 hardware selection changed")
+    if plan["stage"] == "breadth":
+        cells = atlas.observe(old, p, rows[:216])[0]
+        require(plan["chosen"] is None and plan["blocks"] == old["blocks"][:72],
+                "Nominal panel must not select hardware")
+    else:
+        cells = atlas.observe(old, p, rows)[0]
+        require(atlas.select(cells[:504])[0] == plan["chosen"] == old["decision"]["chosen"],
+                "P0.9 hardware selection changed")
     pairs = []
     for i, slot in enumerate(plan["slots"], 1):
         require(slot.get("main_exposed_fraction", 1.) == plan["exposure"]["main_exposed_fraction"]
                 and slot["aux_exposed_fraction"] == FRACTION, "Treatment differs from plan")
+        if plan["stage"] == "breadth":
+            require(slot.get("nominal_panel") and slot["block"] == i and slot["p09_i"] == 3*i
+                    and slot["variant"] == "ref", "Nominal panel mismatch")
         ref = rows[slot["p09_i"]-1]
         x = plan["rosters"]["0"]["points"][i-1]
         task = atlas.task_for(p.request(dict(candidate=x), plan["code"], 0, "shared", i), plan, i)
@@ -101,7 +130,7 @@ def controls(plan, p, home):
                 and recheck.same_masses(ref["hardware"]["mass"], task["installed"]),
                 "Unmatched control")
         pairs.append(ref)
-    return cells[504:], pairs
+    return cells[panel], pairs
 
 
 def main_area(row):
@@ -156,7 +185,7 @@ def audit(before, after, *, reference_main=None):
 
 
 def scores(cells, chosen):
-    fixed = atlas.confirm(cells, chosen)
+    fixed = atlas.confirm(cells, chosen) if chosen is not None else []
     table, _ = atlas.compare(cells)
     by_block = [r for r in table if r["layout"] == domain.DUAL]
     valid = [r for r in by_block if r["best_eta"] is not None]
@@ -169,13 +198,16 @@ def scores(cells, chosen):
 
 def summarize(plan, p, control, rows):
     history, refs = control
-    require(len(refs) == len(rows) == COUNT and len(history) == 144 and plan["exposure"] == SPECS[plan["stage"]],
+    stage = plan["stage"]
+    n = count(stage)
+    require(len(refs) == len(rows) == n and len(history) == SPECS[stage]["historical_rows"]
+            and plan["exposure"] == SPECS[stage],
             "Missing paired observations")
     cells, grids, edges = atlas.observe(plan, p, rows)
     baseline = {v["i"]: v for v in history}
     updated = dict(baseline)
     period = STAGES[plan["stage"]]
-    combined = plan["stage"] == "combined"
+    combined = stage != "exposure"
     # Energy stops can lack component reports. Identical hardware has the same loft.
     lofts = {}
     if combined:
@@ -208,19 +240,27 @@ def summarize(plan, p, control, rows):
                           old_stored_Wh=old["stored_Wh"], stored_Wh=v["stored_Wh"],
                           **{"delta_"+k: hardware.difference(v[k], old[k]) for k in
                              ("stored_Wh", "terminal_Wh", "final_soc", "margin_mps", "screen_kg_per_kWh")}))
-    b, old_fixed, old_table = scores(history, plan["chosen"])
-    a, fixed, table = scores(list(updated.values()), plan["chosen"])
+    chosen = plan["chosen"]
+    b, old_fixed, old_table = scores(history, chosen)
+    a, fixed, table = scores(list(updated.values()), chosen)
     def both(before, after):
         return [dict(period=label, **r) for label, data in (("P0.9", before), (period, after)) for r in data]
     delta = [v["delta_stored_Wh"] for v in pairs if v["delta_stored_Wh"] is not None]
-    report = dict(diagnostic_only=True, source=SOURCE, new_dual_calls=COUNT, historical_rows=144,
+    report = dict(diagnostic_only=True, source=SOURCE, new_dual_calls=n, historical_rows=len(history),
                   complete_pairs=len(delta), mean_delta_Wh=mean(delta) if delta else None,
                   gained=[r["p09_i"] for r in pairs if r["screened"] and not r["old_screened"]],
                   lost=[r["p09_i"] for r in pairs if r["old_screened"] and not r["screened"]],
                   dual_before=b, dual_after=a, motor_thermal_rating_validated=False,
                   errors=[v["i"] for v in cells if v["status"] in ("missing", "error")])
     if combined:
-        report.update(exposure=plan["exposure"], comparison="P0.11 vs P0.9", reused_controls=96)
-    return report, {"matrix.csv": cells, "grids.csv": grids, "boundary.csv": edges, "pairs.csv": pairs,
-                    "aero.csv": trace, "holdout.csv": both(old_fixed, fixed),
-                    "competition.csv": both(old_table, table)}
+        report.update(exposure=plan["exposure"], comparison=period+" vs P0.9", reused_controls=2*n)
+    files = {"matrix.csv": cells, "grids.csv": grids, "boundary.csv": edges, "pairs.csv": pairs,
+             "aero.csv": trace, "competition.csv": both(old_table, table)}
+    if stage == "breadth":
+        from .breadth import compare
+        report["coverage_before"], before = compare(history)
+        report["coverage_after"], after = compare(list(updated.values()))
+        files["coverage.csv"] = both(before, after)
+    else:
+        files["holdout.csv"] = both(old_fixed, fixed)
+    return report, files

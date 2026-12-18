@@ -1,3 +1,9 @@
+# Case B · P0.12 nominal coverage
+
+See [P0.11 results and P0.12 protocol](P012.md). Run `run_p012.ps1` for 72
+paired dual evaluations across three payloads. Reuse 144 unchanged controls.
+Report official and diagnostic feasibility separately. No BO dispatch.
+
 # Case B · P0.11 combined main and auxiliary nacelle sensitivity
 
 Run [P0.11](P011.md) directly with `run_p011.ps1`. It pairs 48 dual missions
