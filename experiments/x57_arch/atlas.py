@@ -137,7 +137,10 @@ def build(plan, p, probes):
 
 def identity(x, variant):
     # Design IDs alone do not encode total auxiliary thrust.
-    thrust = hardware.ATLAS_LIFT[variant][2] if x["discrete"]["prop_layout"] == DUAL else None
+    thrust = None
+    if x["discrete"]["prop_layout"] == DUAL:
+        thrust = (hardware.SPEC["matched_total_N"] if variant == "envelope"
+                  else hardware.ATLAS_LIFT[variant][2])
     return digest([x, thrust])
 
 

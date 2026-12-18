@@ -94,7 +94,7 @@ def controls(plan, p, data):
     return selected
 
 
-def install():
+def install(extra=()):
     """Apply the same three-grid requirement to the two single-group architectures."""
     from problems.x57 import simplified_powered_lift as lift
     native = lift.calculate
@@ -119,6 +119,10 @@ def install():
                         and math.isclose(r["electrical"]["terminal_power_W"],
                                          report["electrical"]["terminal_power_W"]), "Grid control changed")
                 result["grids"].append(dict(grid=grid, common=allocation.compact(r, (1., 1.))))
+            if extra:
+                result["refined"] = [dict(grid=f"{n}x{chord}",
+                                          common=allocation.compact(run(native, n, chord), (1., 1.)))
+                                     for n, chord in extra]
             result["status"] = "ok"
         except Exception as exc:
             traceback.print_exc()

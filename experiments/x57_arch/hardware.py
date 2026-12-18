@@ -50,13 +50,14 @@ def fold_coefficient():
     return SPEC["fold_lbf"]*4.4482216152605/q/(math.pi*(SPEC["prop_in"]*.0254)**2/4)
 
 
-def power_estimate(thrust):
+def power_estimate(thrust, diameter=None):
     """Scale the actual P0.5 BEM anchor by the ratio of ideal actuator disk powers."""
     v = domain.ASSUMPTIONS["auxiliary_design_speed_mps"]
     area = math.pi*SPEC["reference_diameter_m"]**2/4
-    def ideal(t):
-        return .5*t*(v+math.sqrt(v*v+2*t/(1.225*area)))
-    return SPEC["reference_W"]*ideal(thrust)/ideal(SPEC["reference_N"])
+    disk = area if diameter is None else math.pi*diameter**2/4
+    def ideal(t, a):
+        return .5*t*(v+math.sqrt(v*v+2*t/(1.225*a)))
+    return SPEC["reference_W"]*ideal(thrust, disk)/ideal(SPEC["reference_N"], area)
 
 
 def model(point, i):
@@ -82,6 +83,8 @@ def survey_model(point):
 def atlas_model(point, variant):
     """P0.9 auxiliary variants retain the P0.6 diameter, RPM and sizing reference."""
     c, d = point["continuous"], point["discrete"]
+    if variant == "envelope":
+        return envelope_model(point)
     count, spread, total = ATLAS_LIFT[variant]
     require(d["prop_layout"] == domain.DUAL and d["lift_count"] == count and d["lift_blades"] == 5
             and c["lift_diameter"] == SPEC["reference_diameter_m"] and c["lift_rpm"] == 5200.
@@ -96,12 +99,21 @@ ATLAS_LIFT = {"ref": (4, .97, 630.), "small": (4, .97, 630.), "large": (4, .97, 
               "eight": (8, .97, 630.), "inboard": (4, .78, 630.)}
 
 
-def _size(point, anchor, mode, total=None):
+def envelope_model(point):
+    """Case B candidate installation for variable auxiliary rotors at fixed total thrust."""
+    c, d = point["continuous"], point["discrete"]
+    require(d["prop_layout"] == domain.DUAL and d["lift_count"] in (4, 8, 12)
+            and .45 <= c["lift_diameter"] <= .69 and 4500. <= c["lift_rpm"] <= 5900.,
+            "Outside auxiliary geometry range")
+    return _size(point, None, "joint", SPEC["matched_total_N"], diameter=c["lift_diameter"])
+
+
+def _size(point, anchor, mode, total=None, *, diameter=None):
     matched, revised = MODES[mode]
     c, n = point["continuous"], point["discrete"]["lift_count"]
     if total is None:
         total = SPEC["matched_total_N"] if matched else SPEC["reference_N"]*n
-    power = power_estimate(total/n)
+    power = power_estimate(total/n, diameter)
     torque = power/(c["lift_rpm"]*math.pi/30)
     factor = SPEC["sizing_factor"]*max(torque/SPEC["motor_Nm"], power/SPEC["motor_W"]) if revised else 1.
     require(0 < factor <= 1., "Outside reference motor size")

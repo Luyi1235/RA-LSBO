@@ -106,12 +106,15 @@ def grid_runner(native,candidate,evaluator,diag,settings,official,point):
         require(cap<=power_limit_W,"Invalid power cap")
         return deepcopy(point),[]
     other=FunctionType(native.__code__,dict(native.__globals__,choose_operating_point=frozen_point))
-    def run(fn,n):
+    def run(fn,n,chord=None):
         proxy=SimpleNamespace(vehicle_configurations=candidate.vehicle_configurations,
              results=candidate.results,analyses=candidate.analyses,
              summary=SimpleNamespace(cl_max_3d=official["dry_clmax"],stall_speed=official["dry_stall_speed_mps"]))
         report={}
-        fn(proxy,evaluator,diag,dict(settings,spanwise_panels=n),report)
+        local = dict(settings,spanwise_panels=n)
+        if chord is not None:
+            local["chordwise_panels"] = chord
+        fn(proxy,evaluator,diag,local,report)
         return report
     return run,other
 
@@ -151,8 +154,8 @@ def install():
     lift.calculate=calculate
 
 
-def decision(grids,mode):
-    if len(grids)!=3 or {r["grid"] for r in grids}!=set(GRIDS):
+def decision(grids,mode,expected=GRIDS):
+    if len(grids)!=len(expected) or {r["grid"] for r in grids}!=set(expected):
         return "unobserved"
     signs=[]
     for r in grids:

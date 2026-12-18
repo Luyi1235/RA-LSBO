@@ -1,3 +1,9 @@
+# Case B · P0.13 low-speed grid and hardware checks
+
+See [P0.12 replay and the 60-call P0.13 protocol](P013.md).
+Run `run_p013.ps1` for 36 matched grid checks and 24 auxiliary hardware
+variants. The additional low-speed grids have no effect on optimizer feedback.
+
 # Case B · P0.12 nominal coverage
 
 See [P0.11 results and P0.12 protocol](P012.md). Run `run_p012.ps1` for 72

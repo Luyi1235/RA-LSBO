@@ -81,7 +81,7 @@ def solve(pair, design, target, common_rpm, cap, soc):
     return point, dict(log, status="ok", electrical=e)
 
 
-def compare(native, candidate, evaluator, diag, settings, official, phases):
+def compare(native, candidate, evaluator, diag, settings, official, phases, extra=()):
     result = a.compare(native, candidate, evaluator, diag, settings, official)
     if not official.get("applied"):
         return result
@@ -106,13 +106,17 @@ def compare(native, candidate, evaluator, diag, settings, official, phases):
             factors = (1., info["aux_fraction"]/point["rpm_ratio"])
             for g in result["grids"]:
                 g["current"] = a.compact(run(fixed, g["grid"]), factors)
+            if extra:
+                result["refined"] = [
+                    dict(grid=f"{n}x{chord}", common=a.compact(run(native, n, chord), (1., 1.)),
+                         current=a.compact(run(fixed, n, chord), factors)) for n, chord in extra]
     except Exception as exc:
         traceback.print_exc()
         result.update(status="error", reason=str(exc))
     return result
 
 
-def install(hardware):
+def install(hardware, extra=()):
     from problems.x57 import simplified_powered_lift as lift
     native = lift.calculate
 
@@ -121,7 +125,7 @@ def install(hardware):
         before = candidate.summary.stall_speed, candidate.summary.cl_max_3d
         try:
             diag["shadow_current"] = compare(native, candidate, evaluator, diag, settings, report,
-                                             hardware["phases"])
+                                             hardware["phases"], extra)
         except Exception as exc:
             traceback.print_exc()
             diag["shadow_current"] = dict(status="error", reason=str(exc), grids=[])
