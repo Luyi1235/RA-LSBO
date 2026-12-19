@@ -5,6 +5,13 @@ import math
 from .risk_core.observations import finite
 
 CAP_WH = 47000.
+DISPATCH_WH = CAP_WH - 2000.
+
+
+def dispatch_cap(task):
+    return DISPATCH_WH if task.get("study_revision") == "case_b_r3" else CAP_WH
+
+
 STATUS = "engineering_energy_stop"
 POLICY = "first_converged_discharge_prefix_over_47000_Wh_v1"
 MISSION_SEGMENTS = ("DER", "ICA", "climb_1", "climb_2", "cruise", "decent", "Downleg",
@@ -36,25 +43,29 @@ def prefix_energy(segments):
     return lower, accepted
 
 
-def first_crossing(segments):
+def first_crossing(segments, cap_wh=CAP_WH):
+    if cap_wh not in (CAP_WH, DISPATCH_WH):
+        raise ValueError("Unknown dispatch budget")
+    policy = POLICY if cap_wh==CAP_WH else "first_converged_discharge_prefix_over_45000_Wh_v1"
     _, accepted = prefix_energy(segments)
     for index, segment in enumerate(accepted[:len(MISSION_SEGMENTS) - 1], 1):
         lower = math.fsum(row["terminal_energy_Wh"] for row in accepted[:index])
-        if lower > CAP_WH:
-            return {"policy": POLICY, "stop_after_segment": segment["segment"],
+        if lower > cap_wh:
+            return {"policy": policy, "stop_after_segment": segment["segment"],
                     "next_segment_not_started": MISSION_SEGMENTS[index],
                     "completed_segments": index, "terminal_energy_lower_Wh": lower,
-                    "terminal_energy_cap_Wh": CAP_WH, "natural_completion": None,
+                    "terminal_energy_cap_Wh": cap_wh, "natural_completion": None,
                     "prefix": accepted[:index]}
     return None
 
 
-def stopped_metrics(segments, mission):
-    evidence = first_crossing(segments)
+def stopped_metrics(segments, mission, cap_wh=CAP_WH):
+    evidence = first_crossing(segments, cap_wh)
     if evidence is None or len(segments) != evidence["completed_segments"]:
         raise ValueError("Worker stop must occur immediately at the first audited crossing")
     return {"mda_evaluated": True, "usable_terminal_energy_Wh": CAP_WH,
             "mission_profile": mission, "mission_solver_segments": segments,
+            **({"dispatch_cap_Wh": cap_wh} if cap_wh != CAP_WH else {}),
             "engineering_energy_stop": evidence}
 
 
@@ -65,7 +76,10 @@ def verified_stop(raw):
             or metrics.get("mda_evaluated") is not True or metrics.get("usable_terminal_energy_Wh") != CAP_WH):
         return None
     segments = metrics.get("mission_solver_segments", [])
-    calculated = first_crossing(segments)
+    cap_wh = metrics.get("dispatch_cap_Wh", CAP_WH)
+    if cap_wh not in (CAP_WH, DISPATCH_WH):
+        return None
+    calculated = first_crossing(segments, cap_wh)
     if (calculated and len(segments) == calculated["completed_segments"]
             and calculated == metrics.get("engineering_energy_stop")):
         return calculated

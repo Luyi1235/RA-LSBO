@@ -25,7 +25,8 @@ class ResponseNative(FormalNative):
         return super()._fit_energy(representation, bounds)
 
     def response_ask(self, position):
-        self.optimizer.settings.use_prior = position < 33
+        transport=getattr(self.optimizer,"transport_prior",False)
+        self.optimizer.settings.use_prior = transport or position < 33
         self.energy_fallback = None
         captured = []
         self.final_audit = lambda candidates, scores, fitted, rep: captured.append((fitted, rep))
@@ -50,5 +51,7 @@ class ResponseNative(FormalNative):
             except (AttributeError, FloatingPointError, RuntimeError, ValueError) as error:
                 info["prediction_audit_error"] = f"{type(error).__name__}: {error}"
         info.update(prediction=parts, response_energy_fallback=self.energy_fallback,
-                    performance_gp_use_learned_mean=position < 33)
+                    performance_gp_use_learned_mean=not transport and position < 33)
+        if transport:
+            info["performance_prior"]="payload_over_observed_median_kWh"
         return dict(candidate=point.to_dict(), phase=phase, proposal=info)

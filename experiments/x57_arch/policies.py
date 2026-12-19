@@ -4,7 +4,7 @@ import json
 from contextlib import redirect_stdout
 from tempfile import TemporaryDirectory
 from pathlib import Path
-from .domain import Problem, DUAL, model, expected, mass, stopped_area
+from .domain import Problem, R3, R3_PAYLOAD, DUAL, model, expected, mass, stopped_area
 from experiments.x57_case_b_transport.run import validate as original
 from .physics import phase_command
 import math
@@ -12,12 +12,28 @@ from ra_lsbo.budget import digest
 
 require=mass.require
 METHOD="RA-LSBO"
+CRUISE_COMMON=("wing_area","aspect_ratio","payload_kg")
 ARMS=(METHOD,"no_partial_energy","local_risk","no_risk_head")
 EXTERNAL=model.ARMS[1:]
 
 
 def validate(task,raw,audit,constraints,checks):
     row=original(task,raw,audit,constraints,checks)
+    if task.get("study_revision")==R3:
+        from ra_lsbo.x57_energy_stop import DISPATCH_WH, CAP_WH, first_crossing
+        m=raw["metrics"]
+        f=row["feedback"]
+        if f["completion"]:
+            require(m["usable_terminal_energy_Wh"]==CAP_WH and
+                    not first_crossing(m["mission_solver_segments"],DISPATCH_WH),
+                    "Dispatch evidence mismatch")
+            energy=m["terminal_energy_Wh"]
+            require(math.isclose(energy/CAP_WH-1,f["constraints"]["usable_energy"],abs_tol=1e-9),
+                    "Physical terminal constraint mismatch")
+            f["constraints"]["usable_energy"]=energy/DISPATCH_WH-1
+            if energy>DISPATCH_WH and not f.get("stall_quarantine"):
+                f.update(usable=False,outcome="completed_constraint_violation")
+            row.update(outcome=f["outcome"],usable=f["usable"])
     d=task["point"]["discrete"]
     require(audit["realized_sections"]==task["stations"] or all(
         abs(x[k]-y[k])<1e-7 for x,y in zip(audit["realized_sections"],task["stations"]) for k in x),
@@ -63,8 +79,20 @@ def record(task,proposal,receipt,raw,folder):
     require(task["point"]==proposal["candidate"],"Point mismatch")
     old=dict(proposal,candidate=dict(task["candidate"],continuous=dict(task["candidate"]["continuous"],
                                                                      payload_kg=task["payload_kg"])))
-    row=model.record(task,old,receipt,raw,folder)
+    row=model.record(task,old,receipt,raw,folder,
+                     bounds=R3_PAYLOAD if task.get("study_revision")==R3 else model.BOUNDS)
     row.update(candidate=task["point"],hardware=receipt["hardware"])
+    if task.get("study_revision")==R3:
+        from ra_lsbo.x57_energy_stop import DISPATCH_WH
+        row.update(dispatch_cap_Wh=DISPATCH_WH)
+        if row["feedback"]["completion"]:
+            # Raw native result stays on disk. The learning view consistently
+            # uses dispatch energy, including the Current stall recheck.
+            g=row["feedback"]["constraints"]["usable_energy"]
+            require(math.isclose(g,raw["metrics"]["terminal_energy_Wh"]/DISPATCH_WH-1,abs_tol=1e-10),
+                    "Lost dispatch margin")
+            row["worker_result"]=dict(raw,constraints=dict(raw["constraints"],usable_energy=g),
+                                      status="constraint_violation" if g>0 else raw["status"])
     if "case_b_installation" in task:
         row.update(case_b_installation=task["case_b_installation"], hardware_probe=task["hardware_probe"])
     if task.get("current_probe") or task.get("survey_probe"):
@@ -125,6 +153,10 @@ def policy(p,arm,seed,initial,folder):
         engine=state.engine
         engine.optimizer.support_search=SupportSearch(engine.history)
         engine.optimizer.representation.cruise_axes=len(p.space.continuous)
+        if p.revision==R3:
+            engine.optimizer.transport_prior=True
+            names=[v.name for v in p.space.continuous]
+            engine.optimizer.representation.cruise_subspace=tuple(names.index(k) for k in CRUISE_COMMON)
     return state
 
 
@@ -178,6 +210,12 @@ def smoke(p,points,arm,cold,tmp):
             if arm!="no_risk_head":
                 require(q["engineering_energy_fit"]["cruise_axes"]==len(p.space.continuous),
                         "Missing additive cruise component")
+            if p.revision==R3:
+                require(q.get("performance_prior")=="payload_over_observed_median_kWh","Missing trend")
+                if arm!="no_risk_head":
+                    fit=q["engineering_energy_fit"]
+                    require(len(fit["cruise_subspace"])==3 and fit["dispatch_cap_Wh"]==45000.,
+                            "Wrong response geometry or cap")
             if not cold and pos==10:
                 require(q["support_search"]["mode"]=="bounded","Recovery smoke check failed")
         row=fixture(p,seed,arm,pos,pick,cold)

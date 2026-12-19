@@ -1,7 +1,9 @@
-# One uninterrupted 64-evaluation horizon per seed and method.
+# R3 defaults to qualification only. A separate explicit run uses one continuous 64-point horizon.
 param(
     [Parameter(Mandatory=$true)][ValidatePattern('^[0-9a-f]{40}$')][string]$ExpectedSha,
-    [switch]$PrepareOnly
+    [switch]$PrepareOnly,
+    [switch]$QualifyOnly,
+    [switch]$RunAblation
 )
 $ErrorActionPreference = 'Stop'
 $py = 'C:\Users\pc\.conda\envs\Rcaide_vsp\python.exe'
@@ -30,7 +32,7 @@ function Confirm-Archive([string]$id, [int]$node) {
     if ($report.code -ne $ExpectedSha -or $report.case -ne 'B' -or $report.peak -gt 12) {
         throw "Wrong run in $name"
     }
-    if ($report.revision -ne 'case_b_r2' -or $report.replayed_calls -ne 0 -or
+    if ($report.revision -ne 'case_b_r3' -or $report.replayed_calls -ne 0 -or
         $report.low_speed.dual -ne 'current' -or ($report.new_calls + $report.replayed_calls) -ne $report.evaluations) {
         throw "Wrong feedback policy or replay count in $name"
     }
@@ -60,7 +62,7 @@ try {
         $_.CommandLine -match 'x57_arch[\\/]run\.py' -and
             $_.CommandLine -match '(--case\s+B\b|--worker.*x57-arch-b-|--service)'
     }
-    if ($old) { throw 'Wait for the previous Case B processes to exit before starting R2' }
+    if ($old) { throw 'Wait for the previous Case B processes to exit before starting R3' }
     $complete = $true
     foreach ($node in $nodes) {
         if (!(Confirm-Archive $study $node)) { $complete = $false }
@@ -69,7 +71,7 @@ try {
     $qualified = Confirm-Archive $qual 12
     git fetch origin results/x57-arch-b-qualify-3c5895e559-n12 results/x57-arch-b-breadth-6ffb782956-n72
     if ($LASTEXITCODE) { throw 'Missing P0 or P0.12 archive' }
-    & $py -B -m unittest experiments.x57_arch.test_arch experiments.x57_arch.test_case_b experiments.x57_arch.test_current_feedback experiments.x57_arch.test_case_b_r2
+    & $py -B -m unittest experiments.x57_arch.test_arch experiments.x57_arch.test_case_b experiments.x57_arch.test_current_feedback experiments.x57_arch.test_case_b_r2 experiments.x57_arch.test_case_b_r3
     if ($LASTEXITCODE) { throw 'Case B tests failed' }
     foreach ($stage in 'qualify','ablation') {
         & $py -B -u $entry --case B --stage $stage --workers 12 --until 64 --prepare-only
@@ -78,7 +80,8 @@ try {
     $gate = Read-StudyJson "$runs\$qual\plan.json"
     $plan = Read-StudyJson "$runs\$study\plan.json"
     if ($gate.code -ne $head -or $gate.expected_calls -ne 12 -or $plan.code -ne $head -or
-        $gate.revision -ne 'case_b_r2' -or $plan.revision -ne 'case_b_r2' -or
+        $gate.revision -ne 'case_b_r3' -or $plan.revision -ne 'case_b_r3' -or
+        $plan.dispatch_cap_Wh -ne 45000 -or $gate.dispatch_cap_Wh -ne 45000 -or
         $plan.search.strategy -ne 'alternating_feasible_neighbourhood_v1' -or
         $plan.case_b_installation.total_from -ne 'lift_total_N' -or
         $plan.stage -ne 'ablation' -or $plan.case -ne 'B' -or $plan.workers -ne 12 -or
@@ -94,6 +97,7 @@ try {
         & $py -B -u $entry --case B --stage qualify --workers 12
         if ($LASTEXITCODE -or !(Confirm-Archive $qual 12)) { throw 'Inspect qualification results' }
     }
+    if ($QualifyOnly -or !$RunAblation) { Write-Host "VERIFIED_CASE_B_R3_QUALIFICATION_ONLY"; return }
     # The coordinator publishes cumulative archives within this single invocation.
     & $py -B -u $entry --case B --stage ablation --workers 12 --until 64
     if ($LASTEXITCODE) { throw 'Inspect progress, optimizer logs and receipts before resuming' }

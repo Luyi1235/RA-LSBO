@@ -174,6 +174,14 @@ R2_INSTALLATION = dict(CASE_B, total_N=None, total_from="lift_total_N",
                        ica_command=domain.R2_ICA, revision=domain.R2)
 
 
+R3_INSTALLATION = dict(R2_INSTALLATION,revision=domain.R3,
+                       main_sizing="max_power_and_torque",main_power_floor_kg=40.)
+
+
+def installation_rule(revision):
+    return {None:CASE_B,domain.R2:R2_INSTALLATION,domain.R3:R3_INSTALLATION}[revision]
+
+
 def enable_motor_screen(p):
     """Enforce the existing reference motor limit before any online evaluation."""
     require(p.case == "B", "Wrong case for auxiliary motor sizing")
@@ -187,7 +195,7 @@ def enable_motor_screen(p):
             power = power_estimate(total/x.discrete["lift_count"], x.continuous["lift_diameter"])
             ratio = _motor_factor(power, power/(x.continuous["lift_rpm"]*math.pi/30))
             # Fixed-branch SLSQP requires the same vector on both sides of the limit.
-            if p.revision == domain.R2 or ratio > 1.:
+            if p.revision in (domain.R2, domain.R3) or ratio > 1.:
                 return dict(checks, auxiliary_motor_size=ratio-1.)
         return checks
     p.problem.precheck = screen
@@ -200,7 +208,7 @@ def case_b_task(task):
     if x["discrete"]["prop_layout"] != domain.DUAL:
         return task
     spec = envelope_model(x)
-    rule = R2_INSTALLATION if "lift_total_N" in x["continuous"] else CASE_B
+    rule = installation_rule(task.get("study_revision",domain.R2)) if "lift_total_N" in x["continuous"] else CASE_B
     return dict(task, case_b_installation=rule, hardware_probe=spec,
                 installed=installation(task["installed"], x, spec))
 

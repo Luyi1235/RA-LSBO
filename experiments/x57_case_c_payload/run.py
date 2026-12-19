@@ -29,7 +29,7 @@ from experiments.x57_case_c_payload.prepare import HERE, ROOT, PHYSICAL, inputs,
 from ra_lsbo.budget import digest
 from ra_lsbo.x57_live import X57LiveProblem, evaluator_files
 from ra_lsbo.x57_cold_feedback import normalize
-from ra_lsbo.x57_energy_stop import MISSION_SEGMENTS, prefix_energy
+from ra_lsbo.x57_energy_stop import MISSION_SEGMENTS, prefix_energy, dispatch_cap
 
 MANIFEST = "4877e1997298fc317d99269914bd315b06994e9d1c44f225ea3db963fae5b2ab"
 ENTRY = HERE / "run.py"
@@ -136,7 +136,8 @@ def validate(task, raw, audit, constraints, expected):
         require(abs(m["stall_speed_mps"]-31.4-feedback["constraints"]["stall_speed"]) < 1e-7,
                 "Invalid stall evaluation")
     if feedback["outcome"] == "engineering_energy_stop":
-        require(len(tags) == len(segments) and lower > 47000, "Invalid stopped flight")
+        require(len(tags) == len(segments) and lower > dispatch_cap(task)
+                and m["engineering_energy_stop"]["terminal_energy_cap_Wh"] == dispatch_cap(task), "Invalid stopped flight")
     if mode == "control":
         roster, refs, _ = inputs()
         base = roster[task["design"]]

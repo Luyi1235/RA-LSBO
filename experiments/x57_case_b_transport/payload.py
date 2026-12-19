@@ -11,8 +11,9 @@ LEVELS = {"light": 0.5*REFERENCE, "near": REFERENCE-1., "control": REFERENCE, "h
 CRUISE_KM = 47.5*1.852
 
 
-def payload(p):
-    require(type(p) in (int, float) and isfinite(p) and LEVELS["light"] <= p <= LEVELS["high"],
+def payload(p, *, bounds=None):
+    lo,hi=(LEVELS["light"],LEVELS["high"]) if bounds is None else bounds
+    require(type(p) in (int, float) and isfinite(p) and lo <= p <= hi,
             "Outside the Case B design-payload range")
     return float(p)
 
@@ -38,9 +39,9 @@ def install(task, audit):
     mass.install(task["mode"], audit, sizing=lambda original: sizing(original, p))
 
 
-def efficiency(p, stored_wh):
+def efficiency(p, stored_wh, *, bounds=None):
     """Useful mass per total mission kWh. A fixed reference distance only rescales it."""
-    p = payload(p)
+    p = payload(p,bounds=bounds)
     if stored_wh is None:
         return None
     require(isfinite(stored_wh) and stored_wh > 0, "Invalid completed energy")

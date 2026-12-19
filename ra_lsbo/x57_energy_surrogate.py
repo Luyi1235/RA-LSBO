@@ -34,7 +34,7 @@ def energy_training_row(row, evidence_id, distance, prefix_energy, use_interval)
     else:
         lower, _ = prefix_energy(metrics.get("mission_solver_segments", []))
     # The observed prefix is a lower bound on a nonnegative discharge sum.
-    return usable_energy_feedback(evidence_id, lower, TERMINAL_CAP_WH,
+    return usable_energy_feedback(evidence_id, lower, row.get("dispatch_cap_Wh", TERMINAL_CAP_WH),
                                   use_interval=use_interval), lower
 
 

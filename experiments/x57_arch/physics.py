@@ -8,7 +8,7 @@ import traceback
 import numpy as np
 
 from . import hardware
-from .domain import DUAL, ASSUMPTIONS, installed, layout, mass, project, sizing, stations, stopped_area
+from .domain import R3, R3_SPAN, R3_DIAMETER, DUAL, ASSUMPTIONS, installed, layout, mass, project, sizing, stations, stopped_area
 
 require=mass.require
 
@@ -241,14 +241,44 @@ def schedule(nexus,task,diagnostics,audit):
         seg.process.post_process["arch_group_check"]=check
 
 
+def dispatch_and_span(constraints, physical):
+    """One process per flight. Keep the frozen worker and battery audit intact."""
+    from functools import partial
+    from ra_lsbo.x57_energy_stop import DISPATCH_WH, first_crossing, stopped_metrics
+    physical.first_crossing=partial(first_crossing,cap_wh=DISPATCH_WH)
+    physical.stopped_metrics=partial(stopped_metrics,cap_wh=DISPATCH_WH)
+    native=constraints.design_constraints
+    def common(c,d):
+        span=math.sqrt(c["wing_area"]*c["aspect_ratio"])
+        return dict(native(c,d),span_min=R3_SPAN-span)
+    constraints.design_constraints=common
+
+
+def common_span(evaluator):
+    evaluate=evaluator.evaluate_candidate
+    def assess(*args,**kwargs):
+        result=evaluate(*args,**kwargs)
+        if result.status not in ("ok","constraint_violation"):
+            return result
+        constraints=dict(result.constraints,span_min=R3_SPAN-result.metrics["span_m"])
+        ok=math.isfinite(result.mission_energy_Wh) and all(g<=0 for g in constraints.values())
+        return replace(result,feasible=ok,constraints=constraints,status="ok" if ok else "constraint_violation")
+    evaluator.evaluate_candidate=assess
+
+
 def install(task,audit):
     from problems.x57 import propulsion_research as pr, section_consistency as sec, dep_diagnostics
     from problems.x57 import mission_slipstream as slip, problem
+    revision=task.get("study_revision")
+    if revision==R3:
+        from problems.x57 import constraints
+        import run_x57_energy_stop_worker as physical
+        dispatch_and_span(constraints,physical)
     point=task["point"]
     settings=task["config"]["geometry"]
     require(project(point)==(task["candidate"],task["payload_kg"]) and stations(point)==task["stations"]
-            and hardware.check_task(task,installed(point,settings))==task["installed"],"Changed installed hardware")
-    plan,aux,checks=layout(point,settings)
+            and hardware.check_task(task,installed(point,settings,revision))==task["installed"],"Changed installed hardware")
+    plan,aux,checks=layout(point,settings,revision)
     require(checks==task["precheck"] and max(checks.values())<=0,"Worker clearance mismatch")
     # Only nominal 65-215 needs an additional t/c value beyond the v49 0.14 endpoint.
     tc=task["candidate"]["continuous"]["thickness_to_chord"]
@@ -258,6 +288,8 @@ def install(task,audit):
         for v in result:
             if v["name"]=="thickness_to_chord":
                 v["bounds"]=[.09,.15]
+            if revision==R3 and v["name"]=="tip_prop_diameter":
+                v["bounds"]=[R3_DIAMETER,v["bounds"][1]]
         return result
     problem.variable_schema=variables
     def synchronize(candidate):
@@ -288,10 +320,16 @@ def install(task,audit):
         legacy=sys.modules["design_space"]
         legacy.CONTINUOUS_SPECS=tuple(replace(v,upper=.15) if v.name=="thickness_to_chord" else v
                                       for v in legacy.CONTINUOUS_SPECS)
+        if revision==R3:
+            common_span(evaluator)
+            legacy.CONTINUOUS_SPECS=tuple(replace(v,lower=R3_DIAMETER) if v.name=="tip_prop_diameter" else v
+                                          for v in legacy.CONTINUOUS_SPECS)
         rebuild=evaluator.rebuild_propulsors
         @diagnosed
         def build(config,template,d,c):
             require(c["thickness_to_chord"]==tc,"Thickness clipped")
+            if revision==R3 and d["prop_layout"]=="wingtip":
+                require(c["tip_prop_diameter"]==point["continuous"]["tip_prop_diameter"],"Main diameter clipped")
             rebuild(config,template,d,c)
             if aux:
                 append_auxiliary(evaluator,config,template,aux,task)

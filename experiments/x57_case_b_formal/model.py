@@ -21,9 +21,9 @@ BOUNDS = (payload.LEVELS["light"], payload.LEVELS["high"])
 CONFIG = Path(__file__).resolve().parents[1]/"x57_case_c_payload/config.json"
 
 
-def split(candidate):
+def split(candidate, *, bounds=BOUNDS):
     continuous = dict(candidate["continuous"])
-    p = payload.payload(continuous.pop(KEY))
+    p = payload.payload(continuous.pop(KEY),bounds=bounds)
     return dict(continuous=continuous, discrete=dict(candidate["discrete"])), p
 
 
@@ -71,14 +71,14 @@ def expected(physical, task):
     return {task["design"]: {"transport": ledger(float(fn(wing)))}}
 
 
-def record(task, proposal, receipt, raw, folder):
+def record(task, proposal, receipt, raw, folder, *, bounds=BOUNDS):
     seed, arm, index = task["key"].split("/")
     p = task[KEY]
     f = receipt["feedback"]
-    eta = payload.efficiency(p, f["objective_Wh"])
+    eta = payload.efficiency(p, f["objective_Wh"],bounds=bounds)
     require(f["objective_Wh"] == raw.get("objective") and
             (eta is not None) == bool(f["completion"]), "Untrusted objective")
-    require(split(proposal["candidate"]) == (task["candidate"], p), "Wrong candidate")
+    require(split(proposal["candidate"],bounds=bounds) == (task["candidate"], p), "Wrong candidate")
     return dict(seed=int(seed), arm=arm, evaluation=int(index), charged=True, event="settled",
                 online=0 if arm=="shared" else int(index)-INITIAL, call_id=task["key"],
                 task_id=task["key"], source_id=task["key"], candidate_id=task["candidate_id"],

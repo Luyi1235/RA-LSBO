@@ -23,6 +23,10 @@ ASSUMPTIONS = dict(auxiliary_control="motor_nominal_voltage_fraction_v1",
 
 
 R2 = "case_b_r2"
+R3 = "case_b_r3"
+R3_SPAN = 9.2
+R3_DIAMETER = 1.72 * .82
+R3_PAYLOAD = (41., 82.)
 R2_AREA = (9.5, 14.)
 R2_DER = (.82, .96)
 R2_ICA = .94
@@ -40,17 +44,22 @@ def variables(space, case, revision=None):
             v=replace(v,values=LAYOUTS)
         if v.name in ("tip_prop_diameter","tip_prop_rpm"):
             v=replace(v,active_when={"prop_layout": (TIP,DUAL)})
-        if revision == R2 and v.name == "wing_area":
+        if revision in (R2,R3) and v.name == "wing_area":
             v=replace(v,bounds=R2_AREA,default=12.)
+        if revision==R3:
+            if v.name=="tip_prop_diameter":
+                v=replace(v,bounds=(R3_DIAMETER,v.bounds[1]))
+            if v.name=="payload_kg":
+                v=replace(v,bounds=R3_PAYLOAD)
         result.append(v)
     cond={"prop_layout":(DUAL,)}
-    result.extend([Variable("lift_count","ordinal",8,values=R2_COUNTS if revision==R2 else (4,8,12),active_when=cond),
+    result.extend([Variable("lift_count","ordinal",8,values=R2_COUNTS if revision in (R2,R3) else (4,8,12),active_when=cond),
                    Variable("lift_blades","ordinal",5,values=(4,5),active_when=cond)])
     for name,lo,hi,ref in [
         ("lift_diameter",.45,.69,.58), ("lift_spread",.70,1.,.90),
         ("lift_rpm",4500.,5900.,5200.), ("depart_command",.82,1.,.93),
         ("climb_command",.82,1.,.94)]:
-        if revision==R2:
+        if revision in (R2,R3):
             if name=="depart_command":
                 lo,hi=R2_DER
             if name=="climb_command":
@@ -76,7 +85,7 @@ def project(point):
     return dict(discrete=d,continuous=c),p
 
 
-def layout(point,settings):
+def layout(point,settings,revision=None):
     from problems.x57.propulsion_geometry import make_layout, clearance_constraints
     from problems.x57.constraints import design_constraints
     base,_=project(point)
@@ -84,6 +93,8 @@ def layout(point,settings):
     g=make_layout(base["continuous"],base["discrete"],settings)
     xs=g["y_positions_m"]
     checks={**g["constraints"], **design_constraints(base["continuous"],base["discrete"])}
+    if revision==R3:
+        checks["span_min"]=R3_SPAN-g["span_m"]
     aux=[]
     if d["prop_layout"]==DUAL:
         r=c["lift_diameter"]/2
@@ -99,12 +110,12 @@ def layout(point,settings):
     return g,aux,checks
 
 
-def installed(point, settings):
+def installed(point, settings,revision=None):
     """Reference replacement. Fixed total main thrust. Motor sizing proxy proportional to torque.
     Main shaft power at design scales with design thrust for fixed reference speed.
     Rotor mass uses geometrically similar blades. Wire mass uses one-way installed run length.
     """
-    g,aux,_=layout(point,settings)
+    g,aux,_=layout(point,settings,revision)
     a=ASSUMPTIONS
     d,c=point["discrete"],point["continuous"]
     n=g["count"]
@@ -112,6 +123,10 @@ def installed(point, settings):
               mount_controller_kg=n*a["main_hardware_kg"],
               propeller_kg=n*a["main_prop_kg"]*(g["diameter_m"]/1.72)**3*d["blade_count"]/3,
               cable_kg=a["cable_kg_per_m"]*sum(map(abs,g["y_positions_m"])))
+    if revision==R3:
+        # Common total design thrust at fixed reference speed. The power
+        # requirement does not vanish as the per-motor speed increases.
+        main["motor_kg"]=max(main["motor_kg"],2*a["reference_main_motor_kg"])
     extra={}
     if aux:
         ratio=c["lift_diameter"]/a["auxiliary_reference_m"]
@@ -176,10 +191,10 @@ class Problem(model.Problem):
         super().__init__(physical,work)
         from lsbo.space import DesignSpace
         mass.require(case in ("A","B"),"Case")
-        mass.require(revision is None or (revision==R2 and case=="B"),"Unknown study revision")
+        mass.require(revision is None or (revision in (R2,R3) and case=="B"),"Unknown study revision")
         self.case, self.revision=case,revision
         self.space=self.problem.space=DesignSpace(variables(self.space,case,revision))
-        self.problem.precheck=lambda point:layout(self.space.canonical(point).to_dict(),self.config["geometry"])[2]
+        self.problem.precheck=lambda point:layout(self.space.canonical(point).to_dict(),self.config["geometry"],revision)[2]
         self.schema_id=digest([self.schema_id,case,[v.__dict__ for v in self.space.variables],TC,ASSUMPTIONS])
         if revision:
             self.schema_id=digest([self.schema_id,revision,R2_ICA])
@@ -190,7 +205,7 @@ class Problem(model.Problem):
         mass.require(self.canonical(point)==point,"Noncanonical design")
         check=self.precheck(point)
         mass.require(all(v<=0 for v in check.values()),"Static rejection")
-        if self.revision==R2:
+        if self.revision in (R2,R3):
             # This screen belongs to sizing. The worker recomputes it in _size.
             # Keep the original aircraft constraint vector unchanged.
             check.pop("auxiliary_motor_size",None)
@@ -199,7 +214,8 @@ class Problem(model.Problem):
         key=f"{seed}/{arm}/{pos:03d}"
         return dict(task=f"{pos:03d}",design=ident,candidate_id=ident,key=key,source=key,code=code,
                     contract=self.contract_id,mode="arch_"+self.case,point=point,candidate=candidate,
-                    payload_kg=p,precheck=check,config=self.config,installed=installed(point,self.config["geometry"]),
+                    payload_kg=p,precheck=check,config=self.config,installed=installed(point,self.config["geometry"],self.revision),
+                    **({"study_revision":R3} if self.revision==R3 else {}),
                     stations=stations(point))
 
 
@@ -232,6 +248,10 @@ def paired_roster(p, seed, index):
         common={v.name for v in p.space.continuous if "prop_layout" not in v.active_when}
         common.update(("tip_prop_rpm","tip_prop_diameter"))
         u=rng.uniform(.25,.75,len(p.space.continuous))
+        if p.revision==R3:
+            # Reserve one matched wing around the overlap of lift and energy.
+            j=next(i for i,v in enumerate(p.space.continuous) if v.name=="wing_area")
+            u[j]=(rng.uniform(10.75,11.75)-R2_AREA[0])/(R2_AREA[1]-R2_AREA[0])
         paired=[]
         for x in points[:3]:
             d=dict(x["discrete"])
@@ -246,5 +266,13 @@ def paired_roster(p, seed, index):
                 break
             paired.append(c.to_dict())
         if len(paired)==3:
-            return paired+points[3:]
+            result=paired+points[3:]
+            if p.revision==R3:
+                # Same payload in the matched triad and one upper-quartile
+                # payload per layout in the independent triad. No label lookups.
+                lo,hi=R3_PAYLOAD
+                medium=rng.uniform(lo+.2*(hi-lo),lo+.5*(hi-lo))
+                for j,x in enumerate(result[:6]):
+                    x["continuous"]["payload_kg"]=medium if j<3 else rng.uniform(hi-.25*(hi-lo),hi)
+            return result
     raise ValueError("No common statically admissible wing")

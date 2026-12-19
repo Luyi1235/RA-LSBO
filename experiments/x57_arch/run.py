@@ -6,8 +6,8 @@ ENTRY=Path(__file__).resolve()
 sys.path.insert(0,str(ENTRY.parents[2]))
 from experiments.x57_case_b_formal import run as core
 from experiments.x57_arch import current_feedback, physics, analysis, recheck, allocation, cost, nacelle, current, hardware, survey, validation, atlas, exposure, refinement, liftmap, area_trade
-from experiments.x57_arch.domain import Problem, LAYOUTS, ASSUMPTIONS, expected, roster, TC, R2, paired_roster
-from experiments.x57_arch.policies import METHOD, ARMS, EXTERNAL, validate, record, serve
+from experiments.x57_arch.domain import Problem, LAYOUTS, ASSUMPTIONS, expected, roster, TC, R2, R3, paired_roster, stations
+from experiments.x57_arch.policies import METHOD, ARMS, EXTERNAL, CRUISE_COMMON, validate, record, serve
 from experiments.x57_case_b_formal.results import table
 from experiments.x57_case_b_formal.model import SEEDS, INITIAL, NODES, END, require
 from experiments.x57_case_b_formal.service import service
@@ -60,8 +60,10 @@ if __name__=="__main__" and sys.argv[1:2]==["--service"]:
 def probes(p):
     """Common geometry at three area levels plus a fourth, matched winglet-on configuration."""
     points=[]
-    r2=p.revision==R2
+    r2=p.revision in (R2,R3)
     areas=(10.75,11.5,12.25) if r2 else (12.0,10.25,14.0,12.0)
+    if p.revision==R3:
+        areas=(10.75,11.,11.5)
     for j,area in enumerate(areas):
         for k,family in enumerate((*LAYOUTS,LAYOUTS[2]) if r2 else LAYOUTS):
             d=dict(prop_layout=family,propeller_count=6,lift_count=8,
@@ -73,10 +75,33 @@ def probes(p):
                 # Three matched wings. The two DUALs differ only in total thrust.
                 c.update(payload_kg=55.,lift_total_N=420. if k==2 else 630.)
                 d["lift_count"]=8 if j==1 else 4
+            if p.revision==R3:
+                # Test compact wings, the small-diameter main and both 2/6-main competitors.
+                c.update(payload_kg=61.5 if j==0 else 82.,aspect_ratio=9.2 if j==0 else 9.5,tip_prop_diameter=1.44,
+                         tip_prop_rpm=2850.,prop_diameter_ratio=1.44/1.72)
+                d.update(propeller_count=(2,6,2)[j],lift_count=(8,4,4)[j])
             point=p.space.canonical(p.candidate_class(c,d)).to_dict()
             require(max(p.precheck(point).values())<=0,"Probe does not fit")
             points.append(point)
     return points
+
+
+def matched_diagnostics(rows):
+    """All outcomes retained. A missing feasible competitor is not a win."""
+    blocks=[]
+    for start in range(0,12,4):
+        group=rows[start:start+4]
+        require(tuple(r["candidate"]["discrete"]["prop_layout"] for r in group)==(*LAYOUTS,LAYOUTS[2])
+                and len({r["payload_kg"] for r in group})==1
+                and all(stations(r["candidate"])==stations(group[0]["candidate"]) for r in group),"Unmatched R3 block")
+        scores=[r["kg_per_kWh"] if r["feedback"]["usable"] else None for r in group]
+        dual=max((v for v in scores[2:] if v is not None),default=None)
+        dep=scores[1]
+        gap=None if dual is None or dep is None else 100.*(dual/dep-1.)
+        blocks.append(dict(wing_area=group[0]["candidate"]["continuous"]["wing_area"],
+            payload_kg=group[0]["payload_kg"],tip=scores[0],dep=dep,dual420=scores[2],
+            dual630=scores[3],dual_minus_dep_pct=gap,within_3pct=gap is not None and gap>=-3.))
+    return blocks
 
 
 def plan_for(p,code,stage,workers):
@@ -94,12 +119,18 @@ def plan_for(p,code,stage,workers):
                 "Unexpected Case B physics")
         plan["case_b_installation"]=hardware.CASE_B
         plan["low_speed"]=current_feedback.SPEC
-        if p.revision==R2:
+        if p.revision in (R2,R3):
             from ra_lsbo.support_search import SEARCH
-            plan.update(revision=R2, case_b_installation=hardware.R2_INSTALLATION,
+            plan.update(revision=p.revision, case_b_installation=hardware.installation_rule(p.revision),
                         low_speed=dict(current_feedback.SPEC,reuse_source=None),
                         search=SEARCH, roster_design="matched_thrust" if stage=="qualify" else "one_matched_triad_plus_five")
             hardware.enable_motor_screen(p)
+            if p.revision==R3:
+                from ra_lsbo.x57_energy_stop import DISPATCH_WH, CAP_WH
+                from experiments.x57_arch.domain import R3_SPAN
+                plan.update(cruise_subspace=CRUISE_COMMON,performance_prior="payload_over_observed_median_kWh",
+                            dispatch_cap_Wh=DISPATCH_WH, battery_cap_Wh=CAP_WH, min_span_m=R3_SPAN,
+                            roster_design="matched_reference_and_full_load" if stage=="qualify" else "matched_mid_high_independent")
     if stage=="ablation":
         plan["method_labels"]=dict(zip(ARMS,(METHOD,"A1","A2","A3")))
         plan["calls_by_checkpoint"]={str(n):len(SEEDS)*(INITIAL+len(arms)*(n-INITIAL)) for n in NODES}
@@ -143,7 +174,7 @@ def plan_for(p,code,stage,workers):
         plan.update(seeds=[0],initial=0,total_budget=12,expected_calls=12,checkpoints=[12],
                     rosters={"0":dict(points=probes(p))})
     else:
-        sample=paired_roster if p.revision==R2 else roster
+        sample=paired_roster if p.revision in (R2,R3) else roster
         plan.update(rosters={str(s):dict(points=sample(p,s,i)) for i,s in enumerate(SEEDS)})
     for s,data in plan["rosters"].items():
         keys=[p.request(dict(candidate=c),code,int(s),"shared",i)["candidate_id"]
@@ -192,7 +223,7 @@ def publish(folder,plan,files):
 def request_for(p,plan,s,arm,i,pick):
     task=p.request(pick,plan["code"],s,arm,i)
     if "case_b_installation" in plan:
-        rule=hardware.R2_INSTALLATION if p.revision==R2 else hardware.CASE_B
+        rule=hardware.installation_rule(p.revision)
         require(plan["case_b_installation"]==rule and plan.get("revision")==p.revision,
                 "Changed Case B installation")
         return hardware.case_b_task(task)
@@ -220,7 +251,7 @@ def checked_record(plan, task, pick, receipt, raw, folder):
     if "case_b_installation" in plan:
         refinement.installation(row)
         spec=current_feedback.SPEC
-        if plan.get("revision")==R2:
+        if plan.get("revision") in (R2,R3):
             spec=dict(spec,reuse_source=None)
         require(plan["low_speed"]==spec,"Changed Case B feedback")
         row=current_feedback.apply(row)
@@ -232,7 +263,7 @@ def checked_record(plan, task, pick, receipt, raw, folder):
 def reuse_observation(root,p,plan,task,pick,folder):
     """Read-only replay of the same physical slot. Never import a policy or a label."""
     marker=folder/"reused.json"
-    if plan.get("revision")==R2:
+    if plan.get("revision") in (R2,R3):
         require(not marker.exists(),"Previous-study replay forbidden")
         return None
     if not marker.exists() and ((folder/"request.json").exists() or (folder/"started.json").exists()
@@ -361,8 +392,8 @@ class Campaign(core.Campaign):
         require(0<peak<=self.plan["workers"] and active==0 and len({r["call_id"] for r in rows})==len(rows),
                 "Accounting mismatch")
         report.update(code=self.plan["code"],new_calls=len(rows),peak=peak,case=self.p.case,stage=self.stage)
-        if self.plan.get("revision")==R2:
-            report.update(revision=R2)
+        if self.plan.get("revision") in (R2,R3):
+            report.update(revision=self.p.revision)
             files["discovery.csv"]=analysis.discovery(rows)
             files["search.csv"]=analysis.search_steps(rows)
         if "low_speed" in self.plan:
@@ -425,14 +456,21 @@ class Campaign(core.Campaign):
         # Test hardware observability, never the ranking or the sign of any algorithm comparison.
         gate={k:any(r["feedback"]["completion"] and not r["feedback"].get("stall_quarantine")
                     for r in rows if r["candidate"]["discrete"]["prop_layout"]==k) for k in LAYOUTS}
-        if self.p.revision==R2:
+        if self.p.revision in (R2,R3):
             profiles=analysis.thrust_pairs(rows)
             gate["paired_current"]=any(x["both_resolved"] for x in profiles)
         else:
             profiles=analysis.area_profiles(info,self.p.case)
+        comparison={}
+        files={}
+        if self.p.revision==R3:
+            blocks=matched_diagnostics(rows)
+            comparison["matched_performance"]=blocks
+            files["matched_performance.csv"]=blocks
+            print("R3 paired feasible values",blocks,flush=True)
         self.save(12,dict(complete_by_layout=gate,qualified=all(gate.values()),probes=info,
-                          area_slices=profiles,reused_calls=len(rows)-len(fresh),prior=prior),
-                  list(fresh.values()),{"probes.csv":info,("thrust_pairs.csv" if self.p.revision else "area_slices.csv"):profiles,
+                          area_slices=profiles,reused_calls=len(rows)-len(fresh),prior=prior,**comparison),
+                  list(fresh.values()),{**files,"probes.csv":info,("thrust_pairs.csv" if self.p.revision else "area_slices.csv"):profiles,
                                         **recheck.diagnostics(rows)})
         print("Completed and resolved by family",gate,flush=True)
         require(all(gate.values()),"See report. At least one architecture needs physical review before optimization.")
@@ -638,7 +676,7 @@ def main():
     out.mkdir(parents=True,exist_ok=True)
     print("X57",args.case,args.stage,code,out,flush=True)
     with locked(out/"coordinator.lock"):
-        revision=R2 if args.case=="B" and args.stage in ("ablation","qualify","external") else None
+        revision=R3 if args.case=="B" and args.stage in ("ablation","qualify","external") else None
         p=Problem(base.PHYSICAL,out/"unused",args.case,revision=revision)
         plan=plan_for(p,code,args.stage,args.workers)
         if "case_b_installation" in plan:

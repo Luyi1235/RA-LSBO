@@ -7,8 +7,7 @@ import torch
 
 from .risk_core.mixed_gp import MixedGPSettings, MixedObservationGP
 from .risk_core.observations import OutputObservation, finite
-from .x57_cold_risk import _kernel as hierarchical_kernel
-from .x57_energy_stop import CAP_WH, MISSION_SEGMENTS, STATUS, prefix_energy, verified_stop
+from .x57_energy_stop import CAP_WH, DISPATCH_WH, MISSION_SEGMENTS, STATUS, prefix_energy, verified_stop
 
 N_CRUISE = MISSION_SEGMENTS.index("cruise") + 1
 CRUISE_SETTINGS = MixedGPSettings(prior_mean=.81, signal_variance=.08**2, exact_noise=1e-4,
@@ -17,10 +16,19 @@ REMAINING_SETTINGS = MixedGPSettings(prior_mean=.15, signal_variance=.04**2, exa
                                       stable_tail_moments=True, max_sweeps=120)
 
 
+def hierarchical_kernel(*args, **kwargs):
+    from .x57_cold_risk import _kernel
+    return _kernel(*args, **kwargs)
+
+
 def evidence(row, mask_stop=False):
     identity = f"{row['evaluation']}:{row['candidate_id']}"
     feedback, raw = row["feedback"], row["worker_result"]
     metrics = raw.get("metrics") or {}
+    cap = row.get("dispatch_cap_Wh",CAP_WH)
+    if cap not in (CAP_WH, DISPATCH_WH) or (raw.get("status")==STATUS and
+            metrics.get("dispatch_cap_Wh",CAP_WH)!=cap):
+        raise ValueError("Inconsistent energy response budget")
     complete = feedback["completion"] is True
     kind = feedback["outcome"]
     reason = "unverified_mission_contract"
@@ -35,7 +43,7 @@ def evidence(row, mask_stop=False):
             if complete:
                 constraint = feedback["constraints"].get("usable_energy")
                 if (len(prefix) == len(MISSION_SEGMENTS) and finite(constraint)
-                        and isclose(cruise+remaining, CAP_WH*(1.+constraint), rel_tol=0., abs_tol=1e-5)):
+                        and isclose(cruise+remaining, cap*(1.+constraint), rel_tol=0., abs_tol=1e-5)):
                     return (OutputObservation("exact", identity+":cruise", value=cruise/CAP_WH),
                             OutputObservation("exact", identity+":remaining", value=remaining/CAP_WH))
                 reason = "terminal_decomposition_not_verified"
@@ -52,13 +60,14 @@ def evidence(row, mask_stop=False):
 class HierarchicalGP(MixedObservationGP):
     branch_only = False
 
-    def __init__(self, *args, axes=0, **kwargs):
+    def __init__(self, *args, axes=0, subspace=(), **kwargs):
         self.axes = axes
+        self.subspace = subspace
         super().__init__(*args, **kwargs)
 
     def _kernel(self, left, right):
         return self.settings.signal_variance * hierarchical_kernel(torch.from_numpy(left), torch.from_numpy(right), self.settings.length_scale,
-                                                                     self.branch_only, axes=self.axes).numpy()
+                                                                     self.branch_only, axes=self.axes, subspace=self.subspace).numpy()
 
 
 class BranchCruiseGP(HierarchicalGP):
@@ -73,7 +82,7 @@ class BranchRemainingGP(MixedObservationGP):
 
 
 class Component:
-    def __init__(self, x, observations, seed, settings, hierarchy=False, branch_only=False, *, axes=0):
+    def __init__(self, x, observations, seed, settings, hierarchy=False, branch_only=False, *, axes=0, subspace=()):
         self.branch_only = branch_only
         self.settings = settings
         self.hierarchy = hierarchy
@@ -81,7 +90,8 @@ class Component:
         if branch_only:
             model_type = BranchCruiseGP if hierarchy else BranchRemainingGP
         self.axes = axes
-        options = dict(axes=axes) if hierarchy else {}
+        self.subspace = subspace
+        options = dict(axes=axes,subspace=subspace) if hierarchy else {}
         self.model = model_type(x.numpy(), observations, seed, settings, **options)
         model = self.model
         if not model.diagnostics["converged"]:
@@ -98,7 +108,7 @@ class Component:
 
     def kernel(self, x, y):
         if self.hierarchy:
-            return self.settings.signal_variance * hierarchical_kernel(x, y, self.settings.length_scale, self.branch_only, axes=self.axes)
+            return self.settings.signal_variance * hierarchical_kernel(x, y, self.settings.length_scale, self.branch_only, axes=self.axes, subspace=self.subspace)
         if self.branch_only:
             same = x[..., -1, None] == y[..., -1]
             x, y = x[..., :-1], y[..., :-1]
@@ -136,6 +146,10 @@ class ResponseEnergyPosterior:
         self.offset, self.scale = bounds
         self.hierarchy = hierarchy
         self.mask_stop = mask_stop
+        caps = {row.get("dispatch_cap_Wh",CAP_WH) for row in history}
+        if len(caps)!=1 or not caps.issubset({DISPATCH_WH,CAP_WH}):
+            raise ValueError("Mixed dispatch budgets")
+        self.threshold = caps.pop()/CAP_WH
         self.evidence = []
         for row in history:
             if complete_only and row["feedback"]["completion"] is not True:
@@ -170,7 +184,8 @@ class ResponseEnergyPosterior:
             cruise_inputs = inputs
         cruise, remaining = zip(*self.evidence)
         axes = getattr(rep, "cruise_axes", 0) if hierarchy else 0
-        self.cruise = Component(cruise_inputs, cruise, seed, CRUISE_SETTINGS, hierarchy, branch_only, axes=axes)
+        self.cruise = Component(cruise_inputs, cruise, seed, CRUISE_SETTINGS, hierarchy, branch_only, axes=axes,
+                                subspace=getattr(rep,"cruise_subspace",()) if axes else ())
         if branch_only:
             inputs = torch.cat((inputs, tags[:, -1:]), dim=-1)
         self.remaining = Component(inputs, remaining, seed, REMAINING_SETTINGS, branch_only=branch_only)
@@ -194,10 +209,14 @@ class ResponseEnergyPosterior:
 
     def log_probability(self, features):
         (cruise, cruise_var), (remaining, remaining_var) = self.component_moments(features)
-        return torch.special.log_ndtr((1. - cruise - remaining) / (cruise_var+remaining_var).sqrt())
+        return torch.special.log_ndtr((self.threshold - cruise - remaining) / (cruise_var+remaining_var).sqrt())
 
     def audit(self):
         extra = dict(cruise_axes=self.cruise.axes) if self.cruise.axes else {}
+        if self.cruise.subspace:
+            extra["cruise_subspace"]=list(self.cruise.subspace)
+        if self.threshold!=1.:
+            extra["dispatch_cap_Wh"]=self.threshold*CAP_WH
         return dict(mode="common_stage_response", hierarchical_cruise=self.hierarchy, mask_stop=self.mask_stop, **extra,
                     partial_cruise=self.partial_cruise, missing_reasons=self.missing_reasons,
                     cruise=self.cruise.model.diagnostics, remaining=self.remaining.model.diagnostics,

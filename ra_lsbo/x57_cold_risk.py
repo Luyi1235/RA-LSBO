@@ -17,7 +17,7 @@ from .x57_energy_surrogate import (
 )
 
 
-def _kernel(left, right, divisor, branch_only=False, *, axes=0):
+def _kernel(left, right, divisor, branch_only=False, *, axes=0, subspace=()):
     delta = left.unsqueeze(-2) - right
     radius = 5.**.5 * torch.linalg.vector_norm(delta[..., :-3] / divisor, dim=-1)
     latent = (1 + radius + radius.square() / 3) * torch.exp(-radius)
@@ -31,6 +31,13 @@ def _kernel(left, right, divisor, branch_only=False, *, axes=0):
         r = 5.**.5 * torch.linalg.vector_norm(pairs / divisor, dim=-1)
         marginal = ((1 + r + r.square()/3)*torch.exp(-r)).mean(dim=-1)
         latent = .5 * (latent + marginal)
+        if subspace:
+            if min(subspace)<0 or max(subspace)>=axes:
+                raise ValueError("Inactive cruise subspace")
+            shared = delta[..., list(subspace)]
+            radius = 5.**.5 * torch.linalg.vector_norm(shared/divisor,dim=-1)
+            smooth = (1 + radius + radius.square()/3) * torch.exp(-radius)
+            latent = .5 * (latent + smooth)
     ordinal = torch.exp(-.5 * delta[..., -3].square())
     same_layout = (delta[..., -2] == 0).to(latent.dtype)
     same_branch = (delta[..., -1] == 0).to(latent.dtype)

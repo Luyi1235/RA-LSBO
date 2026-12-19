@@ -84,6 +84,30 @@ def posterior_screen(native, candidates, scores, surrogate, rep, *, screen_after
                       "changed": original != selected}
 
 
+def transport_trend(observations, rep):
+    """Prior for negative payload per kWh. Re-estimate using *only* revealed objectives.
+
+    Give the frozen Surrogate a temporary head. Keep the encoder, latent training,
+    observation scales, and learned representation owned by the optimizer intact.
+    """
+    from types import SimpleNamespace
+    exact=[o for o in observations if o.result.has_objective()]
+    ref=np.median([o.candidate.continuous["payload_kg"]/(-o.result.objective) for o in exact])
+    if not np.isfinite(ref) or ref<=0.:
+        raise ValueError("Missing positive mission energy")
+    j,v=next((j,v) for j,v in enumerate(rep.space.continuous) if v.name=="payload_kg")
+    lo,hi=v.bounds
+    n=rep.features([exact[0].candidate]).shape[-1]
+    with torch.random.fork_rng(devices=[]),torch.no_grad():
+        head=torch.nn.Sequential(torch.nn.Linear(n,1)).double()
+        head[0].weight.zero_()
+        head[0].weight[0,j]=-(hi-lo)/ref
+        head[0].bias.fill_(-lo/ref)
+    model=SimpleNamespace(encode=rep.model.encode,performance=head)
+    return SimpleNamespace(space=rep.space,version=rep.version,features=rep.features,
+                           model=model,grammar=rep.grammar,performance_fitted=True,y_mean=0.,y_std=1.)
+
+
 def configure_native_search(optimizer, *, reserve, joint_final=False, audit=False, force_weighted=False, screen_after=None, final_audit=None):
     """Adapt only the pinned method; do not patch the physical module or other arms."""
     original = type(optimizer).propose
@@ -167,6 +191,10 @@ def configure_native_search(optimizer, *, reserve, joint_final=False, audit=Fals
 
     def fit_native(*args, **kwargs):
         factory = original.__globals__["Surrogate"]
+        if getattr(optimizer,"transport_prior",False):
+            args=list(args)
+            args[1]=transport_trend(args[0],args[1])
+            args[5]=True
         policy = getattr(optimizer, "risk_policy", None)
         priors = tuple(getattr(policy, "priors", {})) + tuple(getattr(policy, "local_margins", ()))
         if not priors:

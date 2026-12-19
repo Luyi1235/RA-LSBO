@@ -4,7 +4,7 @@ from tempfile import TemporaryDirectory
 
 from experiments.x57_case_b_formal.model import (INITIAL, SEEDS, KEY, DIRECT, EXTERNAL, Policy,
                                                   expected, record, require)
-from ra_lsbo.x57_energy_stop import MISSION_SEGMENTS, stopped_metrics
+from ra_lsbo.x57_energy_stop import MISSION_SEGMENTS, stopped_metrics, dispatch_cap
 from ra_lsbo.budget import digest
 
 
@@ -22,7 +22,7 @@ def synthetic(task, stop=False, violation=False):
         soc -= .07
         if stop and i==7:
             return dict(status="engineering_energy_stop", solver_success=False, objective=None,
-                        constraints={}, metrics=stopped_metrics(segments,task["config"]["mission"]))
+                        constraints={}, metrics=stopped_metrics(segments,task["config"]["mission"],dispatch_cap(task)))
     g = dict(soc=-.08, structure=-.35, battery_current=-.4, battery_voltage=-.21,
              stall_speed=1.2 if violation else -.1-.01*p, usable_energy=terminal/47000-1,
              **task["precheck"])
