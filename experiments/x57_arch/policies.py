@@ -234,6 +234,8 @@ def smoke(p,points,arm,cold,tmp):
                         and q["engineering_energy_fit"]["axes"]==len(p.space.continuous)
                         and q["engineering_energy_fit"]["mode"]=="verified_prefix_gp"
                         and q["engineering_energy_fit"]["dispatch_cap_Wh"]==45000.,"Wrong R5 settings")
+                require(q.get("r10")== (r4.R10 if getattr(p,"r10",False) else None),
+                        "Wrong margin calibration")
                 if getattr(p,"r9",False):
                     require(q.get("r9")==r4.R9 and not q["performance_gp_use_learned_mean"]
                             and (r4.decision_fields(q)["objective_log_shift"] is None)==cold,"Wrong R9 objective")
@@ -280,8 +282,11 @@ def serve():
             require(msg.get("boundary") in (None,r4.BOUNDARY),"Unknown R8 weights")
             require(msg.get("r9") is None or (msg["r9"]==r4.R9 and msg.get("boundary")==r4.BOUNDARY),
                     "Unknown R9 objective or missing weights")
+            require(msg.get("r10") is None or (msg["r10"]==r4.R10 and msg.get("r9")==r4.R9),
+                    "Unknown R10 margin calibration or missing R9 objective")
             r4.enable(p,joint=msg.get("joint") is not None,cbob=msg.get("cbob") is not None,
-                      boundary=msg.get("boundary") is not None,r9=msg.get("r9") is not None)
+                      boundary=msg.get("boundary") is not None,r9=msg.get("r9") is not None,
+                      r10=msg.get("r10") is not None)
         if p.case=="B":
             from . import hardware
             hardware.enable_motor_screen(p)

@@ -11,6 +11,7 @@ from experiments.x57_case_b_sharing.adapter import BranchMap, MARGINS
 from experiments.x57_multirisk.adapter import MultiRisk
 from ra_lsbo.risk_core.cbob import log_weight
 from ra_lsbo.risk_core.boundary import log_bonus
+from ra_lsbo.risk_core.margin_calibration import CalibratedMargin
 from ra_lsbo.risk_core.objective import fit_objective, log_improvement
 from ra_lsbo.risk_core.completion_refinement import LOG_MIN_COMPLETION, RiskWeightedRefinement
 from ra_lsbo.risk_core.observations import OutputObservation, finite
@@ -63,7 +64,7 @@ class Reach(CompletionPosterior):
 
 class Margin:
     """Keep canonical branches separate for A2, including all scaling and label checks."""
-    def __init__(self,x,y,ids,router,space,name,cold,steps):
+    def __init__(self,x,y,ids,router,space,name,cold,steps,*,calibrate=False):
         self.router=router
         self.models={}
         self.counts={}
@@ -88,6 +89,8 @@ class Margin:
                 center,sd=yy.mean(),yy.std().clamp_min(1.e-6)
                 model=fit_gp(xx,((yy-center)/sd).unsqueeze(-1),steps,name=name)
                 threshold,mode=float(-center/sd),"native"
+                if calibrate:
+                    model,mode=CalibratedMargin(model),"loo"
             self.models[key]=(model,threshold)
             self.diagnostics[key]=dict(mode=mode,n=len(yy),fit=getattr(model,"fit_diagnostics",{}))
 
@@ -167,6 +170,7 @@ class StandardizedRefinement(BoundaryRefinement):
 class Policy(RiskPolicy):
     # Tell the native surrogate to defer these factors to apply(), preserving feasibility labels.
     local_margins=MARGINS
+    calibrate=False
     completion_observation=staticmethod(terminal_observation)
     reach=None
 
@@ -199,7 +203,8 @@ class Policy(RiskPolicy):
                 if not ix:
                     continue
                 y=x.new_tensor([obs[i].result.constraints[k] for i in ix])
-                model=Margin(x[ix],y,ids[ix],self.router,self.space,k,diagnostics is None,native.settings.gp_steps)
+                model=Margin(x[ix],y,ids[ix],self.router,self.space,k,diagnostics is None,
+                             native.settings.gp_steps,calibrate=self.calibrate)
                 models[k]=(model,0.)
                 self.audit["margin_models"][k]={str(b):v for b,v in model.diagnostics.items()}
 
@@ -216,6 +221,7 @@ class Engine(MultiRisk):
         if getattr(problem,"r9",False):
             self.optimizer.risk_policy.fit_objective=fit_objective
             self.optimizer.risk_policy.refinement=StandardizedRefinement
+        self.optimizer.risk_policy.calibrate=getattr(problem,"r10",False)
         self.optimizer.transport_prior=False
         self.accepted=self.optimizer.accepted
 
@@ -283,6 +289,12 @@ class Engine(MultiRisk):
                                   p_reach_projected=pooled)
         info.update(risk_audit=trace,energy_experts=ep,p_complete=reach,
                     performance_prior=r4.SPEC["performance_prior"],protocol=r4.PROTOCOL)
+        if policy.calibrate:
+            info["r10"]=r4.R10
+            for groups in trace["margin_models"].values():
+                for margin in groups.values():
+                    expected="final" in trace and margin["n"]>=r4.R10["minimum_labels"]
+                    require((margin["mode"]=="loo")==expected,"Wrong R10 calibration scope")
         if getattr(self.problem,"r9",False):
             info.update(r9=r4.R9,performance_prior=r4.R9["performance_prior"],performance_gp_use_learned_mean=False)
             require(all(("objective_shift" in trace[k]["effects"])==(k in ("raw","final"))

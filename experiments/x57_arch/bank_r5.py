@@ -20,6 +20,7 @@ from ra_lsbo.risk_core import mixed_gp, joint as coupling
 from ra_lsbo.risk_core.cbob import log_weight
 from ra_lsbo.risk_core.objective import fit_objective, log_gain
 from ra_lsbo.risk_core.boundary import log_bonus
+from ra_lsbo.risk_core.margin_calibration import loo_excess_variance
 from .review_r4 import archived
 from .review_r5 import (ARMS, EPS, N32, FixedKernel, MISSION_SEGMENTS, OutputObservation,
                         PrefixGP, calibration, features, fuse, group_divisors,
@@ -50,7 +51,7 @@ def objective_utility(x, done, left, y, best):
                     (best-y.mean())/scale).exp().reshape(-1).numpy()
 
 
-def signed_probability(data, done, left, group, kernel, warm, *, cbob=False, boundary=False):
+def signed_probability(data, done, left, group, kernel, warm, *, cbob=False, boundary=False, r10=False):
     """Fixed-kernel analogue of the separate online margin models."""
     from experiments.x57_case_b_sharing.adapter import MARGINS
     # The unobserved group and the inactive cold model each give P=1/2.
@@ -71,9 +72,13 @@ def signed_probability(data, done, left, group, kernel, warm, *, cbob=False, bou
             center = 0. if center_zero else y.mean()
             scale = max(np.sqrt(np.mean(y*y)), 1.e-12) if center_zero else max(y.std(ddof=1), 1.e-6)
             cross = kernel[np.ix_(keep, left[at])]
-            w = np.linalg.solve(kernel[np.ix_(keep, keep)] + 1.e-4*np.eye(len(keep)), cross)
+            cov = kernel[np.ix_(keep, keep)] + 1.e-4*np.eye(len(keep))
+            w = np.linalg.solve(cov, cross)
             mean = center + (y-center) @ w
-            sd = scale * np.sqrt(np.maximum(1.-(w*cross).sum(0), 1.e-12))
+            extra = 0.
+            if r10 and not center_zero:
+                extra = loo_excess_variance(torch.from_numpy(cov),torch.from_numpy((y-center)/scale)).item()
+            sd = scale * np.sqrt(np.maximum(1.-(w*cross).sum(0), 1.e-12)+extra)
             z = -mean/sd
             term = log_weight(torch.from_numpy(z)).numpy() if warm and cbob else log_ndtr(z)
             log_p[at] += term
@@ -83,7 +88,8 @@ def signed_probability(data, done, left, group, kernel, warm, *, cbob=False, bou
 
 
 def race(data,variables,seed,arm,*,coupled=False,trace=False,signed=False,
-         rank_start=False,diverse=False,unresolved=False,cbob=False,boundary=False,r9=False):
+         rank_start=False,diverse=False,unresolved=False,cbob=False,boundary=False,r9=False,r10=False):
+    r9=r9 or r10
     boundary=boundary or r9
     if cbob and boundary:
         raise ValueError("Incompatible acquisition functions")
@@ -156,7 +162,7 @@ def race(data,variables,seed,arm,*,coupled=False,trace=False,signed=False,
             weights=np.linalg.solve(joint[np.ix_(visited,visited)]+1.e-4*np.eye(len(visited)),kx)
             utility=utility*np.sqrt(np.maximum(1.-(kx*weights).sum(axis=0),1.e-12))
         if signed:
-            margin=signed_probability(data,done,left,group,joint,warm,cbob=cbob,boundary=boundary)
+            margin=signed_probability(data,done,left,group,joint,warm,cbob=cbob,boundary=boundary,r10=r10)
             other=np.exp(margin)
         pr=None
         if arm!=3:
@@ -225,6 +231,8 @@ def race(data,variables,seed,arm,*,coupled=False,trace=False,signed=False,
         details["boundary" if boundary else "cbob"]=True
         if r9:
             details["r9"]=True
+        if r10:
+            details["r10"]=True
     if trace:
         # Only the post-run audit can access all unselected outcomes.
         outcomes=[observe(j) for j in range(len(data))]
@@ -284,6 +292,7 @@ if __name__=="__main__":
     parser.add_argument("--signed",action="store_true",help="Use separate signed margins instead of a pass label")
     parser.add_argument("--summary",action="store_true",help="Paired run with one compact JSON report")
     ranking=parser.add_mutually_exclusive_group()
+    ranking.add_argument("--r10",action="store_true",help="R10 fixed-kernel calibration analogue")
     ranking.add_argument("--r9",action="store_true",help="R9 objective without latent dimensions and R8 weights")
     ranking.add_argument("--boundary",action="store_true",help="R8 two-group weights, implies --signed")
     ranking.add_argument("--cbob",action="store_true",help="R7 dynamic engineering weights, implies --signed")
@@ -293,7 +302,7 @@ if __name__=="__main__":
     cold.add_argument("--diverse",action="store_true",help="Weight cold feasibility by design novelty")
     cold.add_argument("--unresolved",action="store_true",help="Cold novelty only near missing terminal margins")
     args=parser.parse_args()
-    if (args.cbob or args.boundary or args.r9) and (args.paired or args.summary or args.diverse or args.rank_start or args.unresolved):
+    if (args.cbob or args.boundary or args.r9 or args.r10) and (args.paired or args.summary or args.diverse or args.rank_start or args.unresolved):
         parser.error("Use the selected acquisition separately from R6 and cold-start alternatives")
     if args.holdout_own and args.summary:
         parser.error("Holdout pools have different sizes, use per-run output")
@@ -326,7 +335,7 @@ if __name__=="__main__":
                 for coupled in ([False,True] if paired else [False]):
                     result=race(pool,plan["variables"],seed,k,coupled=coupled,trace=paired,
                                 signed=args.signed,rank_start=args.rank_start,
-                                diverse=args.diverse,unresolved=args.unresolved,cbob=args.cbob,boundary=args.boundary,r9=args.r9)
+                                diverse=args.diverse,unresolved=args.unresolved,cbob=args.cbob,boundary=args.boundary,r9=args.r9,r10=args.r10)
                     if args.holdout_own:
                         result.update(holdout_own=True,pool_size=len(pool))
                     if args.summary:

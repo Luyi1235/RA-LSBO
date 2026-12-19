@@ -40,19 +40,28 @@ R9=dict(version="r9",performance_prior="constant_rms_matern52",noise_variance=NO
         acquisition="logistic_standardized_improvement",weights=BOUNDARY["version"],cold="unchanged")
 
 
-def study(r9=False):
+R10=dict(version="r10",engineering="loo_excess_variance",objective="r9",cold="unchanged",
+         minimum_labels=3,scope="per_fitted_margin")
+
+
+def study(r9=False,r10=False):
+    if r10:
+        return dict(study(True),engineering_uncertainty=R10["engineering"])
     return dict(SPEC,performance_prior=R9["performance_prior"],acquisition=R9["acquisition"]) if r9 else SPEC
 
 
 def valid_study(plan):
+    if "r10" in plan and (plan["r10"]!=R10 or "r9" not in plan):
+        return False
     if "r9" not in plan:
         return plan["study"]==SPEC
-    return (plan["r9"]==R9 and plan["study"]==study(True) and plan.get("boundary")==BOUNDARY
+    return (plan["r9"]==R9 and plan["study"]==study(True,"r10" in plan) and plan.get("boundary")==BOUNDARY
             and plan.get("performance_prior")==R9["performance_prior"] and plan["stage"]=="ablation"
             and "cbob" not in plan and "joint" not in plan)
 
 
-def enable(p, *, joint=False, cbob=False, boundary=False, r9=False):
+def enable(p, *, joint=False, cbob=False, boundary=False, r9=False, r10=False):
+    r9=r9 or r10
     boundary=boundary or r9
     modes=(joint or getattr(p,"joint_improvement",False), cbob or getattr(p,"cbob",False),
            boundary or getattr(p,"boundary",False))
@@ -82,6 +91,11 @@ def enable(p, *, joint=False, cbob=False, boundary=False, r9=False):
         from ra_lsbo.budget import digest
         p.r9=True
         p.schema_id=digest([p.schema_id,R9])
+        p.contract_id=digest([p.contract_id,p.schema_id])
+    if r10 and not getattr(p,"r10",False):
+        from ra_lsbo.budget import digest
+        p.r10=True
+        p.schema_id=digest([p.schema_id,R10])
         p.contract_id=digest([p.contract_id,p.schema_id])
 
 
