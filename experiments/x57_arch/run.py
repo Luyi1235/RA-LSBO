@@ -5,7 +5,7 @@ from pathlib import Path
 ENTRY=Path(__file__).resolve()
 sys.path.insert(0,str(ENTRY.parents[2]))
 from experiments.x57_case_b_formal import run as core
-from experiments.x57_arch import current_feedback, physics, analysis, recheck, allocation, cost, nacelle, current, hardware, survey, validation, atlas, exposure, refinement, liftmap, area_trade, r3_panel
+from experiments.x57_arch import current_feedback, physics, analysis, recheck, allocation, cost, nacelle, current, hardware, survey, validation, atlas, exposure, refinement, liftmap, area_trade, r3_panel, r3_start
 from experiments.x57_arch.domain import Problem, LAYOUTS, ASSUMPTIONS, expected, roster, TC, R2, R3, paired_roster, stations
 from experiments.x57_arch.policies import METHOD, ARMS, EXTERNAL, CRUISE_COMMON, validate, record, serve
 from experiments.x57_case_b_formal.results import table
@@ -183,6 +183,9 @@ def plan_for(p,code,stage,workers):
                     rosters={"0":dict(points=probes(p))})
     else:
         sample=paired_roster if p.revision in (R2,R3) else roster
+        if p.revision==R3 and stage in ("ablation","external"):
+            sample=r3_start.roster
+            plan.update(shared_start=r3_start.SPEC,roster_design="matched_main_disks_plus_five")
         plan.update(rosters={str(s):dict(points=sample(p,s,i)) for i,s in enumerate(SEEDS)})
     for s,data in plan["rosters"].items():
         keys=[p.request(dict(candidate=c),code,int(s),"shared",i)["candidate_id"]
@@ -522,6 +525,38 @@ class Campaign(core.Campaign):
         with service(ENTRY,self.exe if a in GP_METHODS else sys.executable,self.out/f"check-{a}.log",msg) as run:
             core.pin(self.out/("check-"+a+".json"),run())
 
+    def preview(self,seed,arm):
+        # A throwaway process, no tell, no fabricated outcome and no worker dispatch.
+        initial=self.initial[seed]
+        msg=dict(self.options(seed,arm),initial=initial)
+        with service(ENTRY,sys.executable,self.out/f"preview-{seed}-{arm}.log",msg) as step:
+            pick=step(seed,None)
+        task=request_for(self.p,self.plan,seed,arm,INITIAL+1,pick)
+        require(task["candidate_id"] not in {r["candidate_id"] for r in initial},"Repeated first proposal")
+        q=pick["proposal"]
+        fit=q.get("engineering_energy_fit") or {}
+        pred=q.get("prediction") or {}
+        x=task["point"]
+        entry=dict(seed=seed,arm=arm,candidate_id=task["candidate_id"],layout=x["discrete"]["prop_layout"],
+                   payload_kg=task["payload_kg"],area=x["continuous"]["wing_area"],
+                   mode=(q.get("support_search") or {}).get("mode"),risk_stage=q.get("risk_stage"),
+                   energy_mode=fit.get("mode"),partial=fit.get("partial_cruise"),
+                   intervals=(fit.get("remaining") or {}).get("n_interval"),
+                   p_energy=pred.get("p_usable_energy"),p_complete=pred.get("p_complete"))
+        with self.guard:
+            self.previews[seed,arm]=entry
+
+    def export_start(self):
+        self.previews={}
+        self.jobs([(f"preview/{s}/{a}",self.preview,(s,a)) for s in SEEDS for a in self.arms])
+        previews=[self.previews[s,a] for s in SEEDS for a in self.arms]
+        rows=[r for s in SEEDS for r in self.initial[s]]
+        audit=r3_start.evidence(self.p,self.plan,core.HOME)
+        report=r3_start.inspect_start(self.plan,rows,previews,audit)
+        self.save(INITIAL,report,rows,{"initial.csv":report["profile"],"preview.csv":previews,
+                  "panel_grids.csv":audit["grids"],**recheck.diagnostics(rows)})
+        print("VERIFIED_SHARED_ONLY",len(rows),"worker calls,",len(previews),"unflown previews",flush=True)
+
     def export(self,n):
         rows=[]
         stats=[]
@@ -563,10 +598,17 @@ class Campaign(core.Campaign):
         paired=analysis.pairs(stats,self.p.case)
         files.update({"checkpoints.csv":stats,"paired.csv":paired,"boundary.csv":dist,
                       "branches.csv":branches,"trajectories.csv":traces})
+        if self.stage=="ablation" and "shared_start" in self.plan:
+            timing=r3_start.speed(rows,n)
+            files["speed.json"]=json.dumps(timing,allow_nan=False,indent=2,sort_keys=True)
         self.save(n,dict(checkpoint=n,summary=stats,paired=paired,
                          ra_lsbo_source=self.comparison.name,unit=self.plan["units"]),rows,files)
 
     def run(self,stop):
+        if stop==INITIAL:
+            require(self.stage=="ablation" and self.plan.get("shared_start")==r3_start.SPEC
+                    and all("/shared/" in key for key in self.done),"Not a fresh R3 shared start")
+            r3_start.evidence(self.p,self.plan,core.HOME)
         if self.stage not in (r3_panel.STAGE,"qualify","allocation","cost","nacelle","current","hardware","survey","validation","atlas","refinement","liftmap","area",*exposure.STAGES):
             target=len(SEEDS)*((INITIAL if self.stage=="ablation" else 0)+len(self.arms)*(stop-INITIAL))
             self.total=max(target,self.before)
@@ -670,6 +712,8 @@ class Campaign(core.Campaign):
                 self.jobs([(f"{s}/shared/{i}",self.init_point,(s,i)) for i in range(1,9) for s in SEEDS])
             for s in SEEDS:
                 self.initial[s]=[verified(self.comparison,self.p,self.plan,s,"shared",i) for i in range(1,9)]
+            if stop==INITIAL:
+                self.export_start()
             with ExitStack() as stack:
                 self.stack=stack
                 for n in NODES:
@@ -690,9 +734,13 @@ def main():
     parser.add_argument("--stage",choices=(r3_panel.STAGE,"qualify","allocation","cost","nacelle","current","hardware","survey","validation","atlas","refinement","liftmap","area",*exposure.STAGES,"ablation","external"),default="qualify")
     parser.add_argument("--until",type=int,choices=NODES,default=64)
     parser.add_argument("--prepare-only",action="store_true")
+    parser.add_argument("--shared-only",action="store_true",
+                        help="Case B ablation: evaluate the shared starts and preview only")
     parser.add_argument("--no-push",action="store_true")
     parser.add_argument("--external-python",type=Path,default=core.EXE)
     args=parser.parse_args()
+    if args.shared_only:
+        require(args.case=="B" and args.stage=="ablation","--shared-only needs Case B ablation")
     from experiments.x57_five_method_paper.durable import locked
     code=base.git("rev-parse","HEAD")
     require(not base.git("status","--porcelain","--untracked-files=no"),"Tracked changes")
@@ -742,6 +790,8 @@ def main():
         if args.stage=="qualify" and args.case=="B" and not p.revision:
             reused=recheck.attach(plan,p,recheck.load(core.HOME))
             print("P0 verified. Reuse 8 controls. Revalidate 003, 006, 009, 012 with Current.",flush=True)
+        if "shared_start" in plan:
+            r3_start.evidence(p,plan,core.HOME)
         core.pin(out/"plan.json",plan)
         print("VERIFIED_X57_ARCH_PLAN",plan["expected_calls"],flush=True)
         if args.prepare_only:
@@ -750,7 +800,21 @@ def main():
                 dry.jobs([(f"smoke/{a}",dry.check,(a,)) for a in dry.arms])
                 print("VERIFIED_CASE_B_POLICIES", *dry.arms, flush=True)
             return
-        if args.stage not in (r3_panel.STAGE,"qualify","allocation","cost","nacelle","current","hardware","survey","validation","atlas","refinement","liftmap","area",*exposure.STAGES):
+        if "shared_start" in plan:
+            if not args.shared_only:
+                name=out.name.replace("-external-","-ablation-")
+                root=out.parent/name
+                start=base.read(root/(name+"-n8")/"report.json")
+                require(start["code"]==code and start["initial_only"] and start["instrumentation_ready"]
+                        and start["stage"]=="ablation" and start["revision"]==R3
+                        and start["new_calls"]==48 and start["autonomous_evaluations"]==0
+                        and start["panel_audit"]["panel_commit"]==r3_start.COMMIT,
+                        "Review the independent shared starts before autonomous runs")
+                # Fail closed if a previously charged physical evaluation is missing.
+                for s in SEEDS:
+                    for i in range(1,INITIAL+1):
+                        verified(root,p,plan,s,"shared",i)
+        elif args.stage not in (r3_panel.STAGE,"qualify","allocation","cost","nacelle","current","hardware","survey","validation","atlas","refinement","liftmap","area",*exposure.STAGES):
             name=out.name.replace("-"+args.stage+"-","-qualify-")
             gate=base.read(out.parent/name/(name+"-n12")/"report.json")
             require(gate["code"]==code and gate["qualified"] and gate["case"]==args.case
@@ -764,7 +828,7 @@ def main():
         campaign=Campaign(out,plan,p,args.external_python,not args.no_push)
         campaign.source_rows=reused
         with locked(core.HOME/".x57-formal320.lock"):
-            campaign.run(args.until)
+            campaign.run(INITIAL if args.shared_only else args.until)
 
 
 if __name__=="__main__":

@@ -1,27 +1,28 @@
-# R3 defaults to qualification only. A separate explicit run uses one continuous 64-point horizon.
+# R3 matched main disks. Default: 48 budgeted shared evaluations, no BO flights.
 param(
     [Parameter(Mandatory=$true)][ValidatePattern('^[0-9a-f]{40}$')][string]$ExpectedSha,
     [switch]$PrepareOnly,
-    [switch]$QualifyOnly,
+    [switch]$SharedOnly,
     [switch]$RunAblation
 )
 $ErrorActionPreference = 'Stop'
+if ($RunAblation -and ($SharedOnly -or $PrepareOnly)) { throw 'Conflicting modes' }
 $py = 'C:\Users\pc\.conda\envs\Rcaide_vsp\python.exe'
 $entry = 'experiments\x57_arch\run.py'
-$prefix = $ExpectedSha.Substring(0,10)
-$qual = "x57-arch-b-qualify-$prefix"
-$study = "x57-arch-b-ablation-$prefix"
+$study = 'x57-arch-b-ablation-' + $ExpectedSha.Substring(0,10)
 $runs = 'D:\RA-LSBO\runs'
 $nodes = @(16,32,48,64)
-$expected = @{16=240; 32=624; 48=1008; 64=1392}
+$expected = @{8=48; 16=240; 32=624; 48=1008; 64=1392}
+$panel = 'x57-arch-b-r3panel-801eb27792-n12'
+$resultSha = 'e54c7661dc316b83b8fafff485ba6cb13656b3a1'
 
 function Read-StudyJson([string]$path) {
     Get-Content -LiteralPath $path -Raw -Encoding UTF8 | ConvertFrom-Json
 }
 
-function Confirm-Archive([string]$id, [int]$node) {
-    $name = "${id}-n${node}"
-    $folder = Join-Path "$runs\$id" $name
+function Confirm-Archive([int]$node) {
+    $name = "${study}-n${node}"
+    $folder = Join-Path "$runs\$study" $name
     $ref = "refs/heads/results/$name"
     $remote = git ls-remote origin $ref
     if ($LASTEXITCODE) { throw "Cannot check $ref" }
@@ -29,21 +30,22 @@ function Confirm-Archive([string]$id, [int]$node) {
     $receipt = Read-StudyJson "$folder\commit.json"
     if (($remote -split '\s+')[0] -ne $receipt.sha) { throw "Archive mismatch $name" }
     $report = Read-StudyJson "$folder\report.json"
-    if ($report.code -ne $ExpectedSha -or $report.case -ne 'B' -or $report.peak -gt 12) {
-        throw "Wrong run in $name"
-    }
-    if ($report.revision -ne 'case_b_r3' -or $report.replayed_calls -ne 0 -or
-        $report.low_speed.dual -ne 'current' -or ($report.new_calls + $report.replayed_calls) -ne $report.evaluations) {
-        throw "Wrong feedback policy or replay count in $name"
-    }
-    if ($id -eq $qual) {
-        if ($report.stage -ne 'qualify' -or $report.qualified -ne $true -or
-            $report.evaluations -ne 12 -or $report.reused_calls -ne 0 -or
-            $report.complete_by_layout.paired_current -ne $true) { throw 'Physical gate failed' }
-    } elseif ($report.stage -ne 'ablation' -or $report.checkpoint -ne $node -or
-              $report.evaluations -ne $expected[$node] -or
-              @($report.summary | Where-Object { $_.arm -ceq 'RA-LSBO' -and $_.n -eq $node }).Count -ne 6) {
-        throw "Check ablation accounting $name"
+    if ($report.code -ne $ExpectedSha -or $report.case -ne 'B' -or $report.peak -gt 12 -or
+        $report.stage -ne 'ablation' -or $report.checkpoint -ne $node -or
+        $report.revision -ne 'case_b_r3' -or $report.replayed_calls -ne 0 -or
+        $report.low_speed.dual -ne 'current' -or $report.new_calls -ne $expected[$node] -or
+        $report.evaluations -ne $expected[$node]) { throw "Wrong archive $name" }
+    if ($node -eq 8) {
+        if ($report.initial_only -ne $true -or $report.autonomous_evaluations -ne 0 -or
+            $report.preview_count -ne 24 -or $report.panel_audit.panel_commit -ne $resultSha) {
+            throw 'Wrong shared start'
+        }
+        if ($report.instrumentation_ready -ne $true) {
+            Write-Warning 'Review missing physical observations. No autonomous calls.'
+            if ($RunAblation) { throw 'Incomplete instrumentation' }
+        }
+    } elseif (@($report.summary | Where-Object { $_.arm -ceq 'RA-LSBO' -and $_.n -eq $node }).Count -ne 6) {
+        throw "Missing paired report $name"
     }
     Write-Host "Verified $name $($receipt.sha)"
     return $true
@@ -62,47 +64,49 @@ try {
         $_.CommandLine -match 'x57_arch[\\/]run\.py' -and
             $_.CommandLine -match '(--case\s+B\b|--worker.*x57-arch-b-|--service)'
     }
-    if ($old) { throw 'Wait for the previous Case B processes to exit before starting R3' }
-    $complete = $true
-    foreach ($node in $nodes) {
-        if (!(Confirm-Archive $study $node)) { $complete = $false }
+    if ($old) { throw 'Wait for previous Case B processes to exit' }
+    $started = Confirm-Archive 8
+    if ($started -and !$RunAblation -and !$PrepareOnly) { Write-Host 'Shared starts already published'; return }
+    if ($RunAblation -and !$started) { throw 'Review shared starts first' }
+    if ($RunAblation) {
+        $complete = $true
+        foreach ($node in $nodes) {
+            if (!(Confirm-Archive $node)) { $complete = $false }
+        }
+        if ($complete) { Write-Host 'All four checkpoints already published'; return }
     }
-    if ($complete) { Write-Host 'All four checkpoints already published'; return }
-    $qualified = Confirm-Archive $qual 12
-    git fetch origin results/x57-arch-b-qualify-3c5895e559-n12 results/x57-arch-b-breadth-6ffb782956-n72
-    if ($LASTEXITCODE) { throw 'Missing P0 or P0.12 archive' }
-    & $py -B -m unittest experiments.x57_arch.test_arch experiments.x57_arch.test_case_b experiments.x57_arch.test_current_feedback experiments.x57_arch.test_case_b_r2 experiments.x57_arch.test_case_b_r3
+    git fetch --no-tags origin "results/$panel" results/x57-arch-b-qualify-3c5895e559-n12 results/x57-arch-b-breadth-6ffb782956-n72
+    if ($LASTEXITCODE) { throw 'Missing test or audit data' }
+    & $py -B -m unittest experiments.x57_arch.test_arch experiments.x57_arch.test_case_b experiments.x57_arch.test_current_feedback experiments.x57_arch.test_case_b_r2 experiments.x57_arch.test_case_b_r3 experiments.x57_arch.test_r3_start experiments.x57_arch.test_speed_review
     if ($LASTEXITCODE) { throw 'Case B tests failed' }
-    foreach ($stage in 'qualify','ablation') {
-        & $py -B -u $entry --case B --stage $stage --workers 12 --until 64 --prepare-only
-        if ($LASTEXITCODE) { throw "Preparation failed for $stage" }
-    }
-    $gate = Read-StudyJson "$runs\$qual\plan.json"
+    & $py -B -u $entry --case B --stage ablation --workers 12 --until 64 --prepare-only
+    if ($LASTEXITCODE) { throw 'Ablation preparation failed' }
     $plan = Read-StudyJson "$runs\$study\plan.json"
-    if ($gate.code -ne $head -or $gate.expected_calls -ne 12 -or $plan.code -ne $head -or
-        $gate.revision -ne 'case_b_r3' -or $plan.revision -ne 'case_b_r3' -or
-        $plan.dispatch_cap_Wh -ne 45000 -or $gate.dispatch_cap_Wh -ne 45000 -or
+    if ($plan.code -ne $head -or $plan.revision -ne 'case_b_r3' -or
+        $plan.roster_design -ne 'matched_main_disks_plus_five' -or
+        $plan.shared_start.commit -ne $resultSha -or $plan.shared_start.shared_only -ne 48 -or
+        $plan.dispatch_cap_Wh -ne 45000 -or $plan.low_speed.alpha_deg -ne 8 -or
         $plan.search.strategy -ne 'alternating_feasible_neighbourhood_v1' -or
         $plan.case_b_installation.total_from -ne 'lift_total_N' -or
         $plan.stage -ne 'ablation' -or $plan.case -ne 'B' -or $plan.workers -ne 12 -or
-        $plan.low_speed.dual -ne 'current' -or $gate.low_speed.dual -ne 'current' -or
-        $plan.total_budget -ne 64 -or $plan.initial -ne 8 -or $plan.expected_calls -ne 1392 -or
+        $plan.low_speed.dual -ne 'current' -or $plan.total_budget -ne 64 -or
+        $plan.initial -ne 8 -or $plan.expected_calls -ne 1392 -or
         ($plan.seeds -join ',') -ne '104729,130363,155921,196613,230003,262147' -or
         ($plan.checkpoints -join ',') -ne '16,32,48,64' -or
         ($plan.arms -join ',') -cne 'RA-LSBO,no_partial_energy,local_risk,no_risk_head') {
         throw 'Unexpected protocol'
     }
     if ($PrepareOnly) { return }
-    if (!$qualified) {
-        & $py -B -u $entry --case B --stage qualify --workers 12
-        if ($LASTEXITCODE -or !(Confirm-Archive $qual 12)) { throw 'Inspect qualification results' }
+    if (!$RunAblation) {
+        & $py -B -u $entry --case B --stage ablation --workers 12 --shared-only
+        if ($LASTEXITCODE -or !(Confirm-Archive 8)) { throw 'Inspect the shared archive' }
+        Write-Host 'VERIFIED_SHARED_ONLY 48 calls and 24 proposal previews. No BO flights.'
+        return
     }
-    if ($QualifyOnly -or !$RunAblation) { Write-Host "VERIFIED_CASE_B_R3_QUALIFICATION_ONLY"; return }
-    # The coordinator publishes cumulative archives within this single invocation.
     & $py -B -u $entry --case B --stage ablation --workers 12 --until 64
-    if ($LASTEXITCODE) { throw 'Inspect progress, optimizer logs and receipts before resuming' }
+    if ($LASTEXITCODE) { throw 'Inspect progress, optimizer logs and receipts' }
     foreach ($node in $nodes) {
-        if (!(Confirm-Archive $study $node)) { throw "Missing archive n$node" }
+        if (!(Confirm-Archive $node)) { throw "Missing archive n$node" }
     }
     Write-Host 'VERIFIED_CASE_B_ABLATION 16 32 48 64'
 } finally {
