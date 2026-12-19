@@ -132,6 +132,8 @@ class RiskPolicy:
         normalized = (x-raw.offset)/raw.scale
         terms = dict(log_ei=raw.improvement(normalized),
                      completion=fitted.completion.log_probability(x).clamp_min(LOG_MIN_COMPLETION))
+        if getattr(fitted, "objective_score", None) is not None:
+            terms["objective_shift"] = fitted.objective_score(raw,normalized)-terms["log_ei"]
         if hasattr(fitted, "correction"):
             terms["joint_dependence"] = fitted.correction(x)
         self.record(stage, candidates, scores, x, normalized, e.energy, raw.required_constraints,
@@ -191,6 +193,9 @@ class RiskPolicy:
             arrays["cbob"] = weight_gain
         if boundary_bonus:
             arrays["boundary"] = arrays["resource_bonus"] + arrays["engineering_bonus"]
+        if "objective_shift" in arrays:
+            # On this same pool, would the objective alone choose another point?
+            arrays["all_risk"] = scores-(arrays["log_ei"]+arrays["objective_shift"])
         for key, term in arrays.items():
             without = scores-term
             if boundary_bonus:

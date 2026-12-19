@@ -5,6 +5,7 @@ from . import domain, integration
 from .failures import VERSION as REJECTION_RULE
 from ra_lsbo.support_search import SEARCH
 from ra_lsbo.risk_core.cbob import BETA
+from ra_lsbo.risk_core.objective import NOISE
 
 PROTOCOL="case_b_r5"
 SEARCH_RULE=dict(SEARCH, strategy="alternating_axial_escape_v2",axial_escape=True)
@@ -35,7 +36,24 @@ BOUNDARY=dict(version="r8", acquisition="grouped_bernoulli_variance",
               unsupported="unchanged")
 
 
-def enable(p, *, joint=False, cbob=False, boundary=False):
+R9=dict(version="r9",performance_prior="constant_rms_matern52",noise_variance=NOISE,
+        acquisition="logistic_standardized_improvement",weights=BOUNDARY["version"],cold="unchanged")
+
+
+def study(r9=False):
+    return dict(SPEC,performance_prior=R9["performance_prior"],acquisition=R9["acquisition"]) if r9 else SPEC
+
+
+def valid_study(plan):
+    if "r9" not in plan:
+        return plan["study"]==SPEC
+    return (plan["r9"]==R9 and plan["study"]==study(True) and plan.get("boundary")==BOUNDARY
+            and plan.get("performance_prior")==R9["performance_prior"] and plan["stage"]=="ablation"
+            and "cbob" not in plan and "joint" not in plan)
+
+
+def enable(p, *, joint=False, cbob=False, boundary=False, r9=False):
+    boundary=boundary or r9
     modes=(joint or getattr(p,"joint_improvement",False), cbob or getattr(p,"cbob",False),
            boundary or getattr(p,"boundary",False))
     domain.mass.require(sum(modes)<=1,"Choose a single acquisition")
@@ -59,6 +77,11 @@ def enable(p, *, joint=False, cbob=False, boundary=False):
         from ra_lsbo.budget import digest
         p.boundary=True
         p.schema_id=digest([p.schema_id,BOUNDARY])
+        p.contract_id=digest([p.contract_id,p.schema_id])
+    if r9 and not getattr(p,"r9",False):
+        from ra_lsbo.budget import digest
+        p.r9=True
+        p.schema_id=digest([p.schema_id,R9])
         p.contract_id=digest([p.contract_id,p.schema_id])
 
 
@@ -114,7 +137,7 @@ def raw_view(rows):
     return [dict(r,score=r["kg_per_kWh"]) for r in rows]
 
 
-def decision_fields(proposal, *, joint=False, cbob=False, boundary=False):
+def decision_fields(proposal, *, joint=False, cbob=False, boundary=False, r9=False):
     """Keep raw forecasts distinct from acquisition inputs and fixed-pool diagnostics."""
     pred=proposal.get("prediction") or {}
     experts=proposal.get("energy_experts") or {}
@@ -122,6 +145,12 @@ def decision_fields(proposal, *, joint=False, cbob=False, boundary=False):
     end=trace.get("cold") or trace.get("final") or {}
     effects=end.get("effects",{})
     extra={}
+    if r9 or "r9" in proposal:
+        gain=effects.get("objective_shift",{})
+        risk=effects.get("all_risk",{})
+        extra.update(risk_changed_winner=risk.get("strict_flip"),risk_free_alternative=risk.get("alternative"),
+                     objective_log_shift=gain.get("log_value"),objective_flip=gain.get("strict_flip"),
+                     ei_alternative=gain.get("alternative"))
     if boundary or "boundary" in proposal:
         gain=effects.get("boundary",{})
         extra.update(boundary_log_gain=gain.get("log_value"), boundary_flip=gain.get("strict_flip"),

@@ -210,8 +210,11 @@ def plan_for(p,code,stage,workers):
                 if getattr(p,"joint_improvement",False):
                     require(stage=="ablation","Joint refinement requires paired arms")
                     plan["joint"]=r4.JOINT
-                plan.update(protocol=r4.PROTOCOL,study=r4.SPEC,search=r4.SEARCH_RULE,
-                            roster_design=r4.SPEC["roster"],performance_prior=r4.SPEC["performance_prior"],
+                if getattr(p,"r9",False):
+                    plan["r9"]=r4.R9
+                study=r4.study("r9" in plan)
+                plan.update(protocol=r4.PROTOCOL,study=study,search=r4.SEARCH_RULE,
+                            roster_design=r4.SPEC["roster"],performance_prior=study["performance_prior"],
                             cruise_subspace=r4.SPEC["cruise_subspace"],units="transport_utility",raw_units="kg/kWh")
         plan.update(rosters={str(s):dict(points=sample(p,s,i)) for i,s in enumerate(SEEDS)})
     for s,data in plan["rosters"].items():
@@ -273,7 +276,7 @@ def request_for(p,plan,s,arm,i,pick):
                     and s==0 and arm=="shared" and 1<=i<=r5_panel.COUNT and
                     task["point"]==plan["rosters"]["0"]["points"][i-1],"Unexpected paired request")
         if plan.get("protocol")==r4.PROTOCOL:
-            require(plan["study"]==r4.SPEC,"Invalid installed-drag contract")
+            require(r4.valid_study(plan) and ("r9" in plan)==getattr(p,"r9",False),"Invalid R5 contract")
         task=hardware.case_b_task(task)
         return integration.attach(task) if plan.get("protocol")==r4.PROTOCOL else task
     if plan["stage"]=="allocation":
@@ -312,7 +315,7 @@ def checked_record(plan, task, pick, receipt, raw, folder):
             row.update(diagnostic_only=True,score=None)
             row["feedback"]["optimization_loss"]=None
         elif plan.get("protocol")==r4.PROTOCOL:
-            require(plan["study"]==r4.SPEC and plan["stage"] in ("ablation","external"),
+            require(r4.valid_study(plan) and plan["stage"] in ("ablation","external"),
                     "Wrong R5 scoring contract")
             row=r4.objective(row)
         if plan["stage"]==r3_panel.STAGE:
@@ -504,7 +507,9 @@ class Campaign(core.Campaign):
                 "Accounting mismatch")
         report.update(code=self.plan["code"],new_calls=len(rows),peak=peak,case=self.p.case,stage=self.stage)
         if self.plan.get("protocol")==r4.PROTOCOL:
-            report.update(protocol=r4.PROTOCOL,study=r4.SPEC,raw_unit="kg/kWh")
+            report.update(protocol=r4.PROTOCOL,study=self.plan["study"],raw_unit="kg/kWh")
+            if "r9" in self.plan:
+                report["r9"]=self.plan["r9"]
             if "boundary" in self.plan:
                 report["boundary"]=self.plan["boundary"]
             if "cbob" in self.plan:
@@ -529,7 +534,7 @@ class Campaign(core.Campaign):
                     for entry,row in zip(files["search.csv"],rows):
                         entry.update(r4.decision_fields(row["proposal"],joint="joint" in self.plan,
                                                         cbob="cbob" in self.plan,
-                                                        boundary="boundary" in self.plan),
+                                                        boundary="boundary" in self.plan,r9="r9" in self.plan),
                                      raw_kg_per_kWh=row["kg_per_kWh"],
                                      credit=row["reward"]["fraction"])
                         entry["partial"]=entry["verified_prefixes"]
@@ -644,7 +649,7 @@ class Campaign(core.Campaign):
     def options(self,s,a):
         return dict(arm=a,seed=s,schema_id=self.p.schema_id,case=self.p.case,physical=str(self.p.base),
                     revision=self.p.revision,protocol=self.plan.get("protocol"),joint=self.plan.get("joint"),
-                    cbob=self.plan.get("cbob"),boundary=self.plan.get("boundary"))
+                    cbob=self.plan.get("cbob"),boundary=self.plan.get("boundary"),r9=self.plan.get("r9"))
 
     def check(self,a):
         s=SEEDS[0]
@@ -672,7 +677,7 @@ class Campaign(core.Campaign):
                    p_energy=pred.get("p_usable_energy"),p_complete=pred.get("p_complete"))
         if self.plan.get("protocol")==r4.PROTOCOL:
             entry.update(r4.decision_fields(q,joint="joint" in self.plan,cbob="cbob" in self.plan,
-                                            boundary="boundary" in self.plan))
+                                            boundary="boundary" in self.plan,r9="r9" in self.plan))
         with self.guard:
             self.previews[seed,arm]=entry
 
@@ -904,6 +909,7 @@ def main():
                         help="Case B ablation: evaluate the shared starts and preview only")
     parser.add_argument("--legacy-r3",action="store_true",help="Legacy R3 ablations only, in an isolated study")
     acquisition=parser.add_mutually_exclusive_group()
+    acquisition.add_argument("--r9",action="store_true",help="R9 regularised objective and bounded improvement")
     acquisition.add_argument("--boundary",action="store_true",help="R8 grouped boundary weighting")
     acquisition.add_argument("--cbob",action="store_true",help="R7 dynamic weights on fitted engineering margins")
     acquisition.add_argument("--r6-acquisition",action="store_true",dest="joint_improvement",
@@ -918,9 +924,9 @@ def main():
     require(not base.git("status","--porcelain","--untracked-files=no"),"Tracked changes")
     base.verify_base()
     out=core.HOME/"runs"/f"x57-arch-{args.case.lower()}-{args.stage}-{code[:10]}"
-    if args.boundary:
+    if args.boundary or args.r9:
         require(args.case=="B" and args.stage=="ablation" and not args.legacy_r3,"R8 needs R5 ablation")
-        out=out.with_name(out.name+"-boundary")
+        out=out.with_name(out.name+("-r9" if args.r9 else "-boundary"))
     if args.cbob:
         require(args.case=="B" and args.stage=="ablation" and not args.legacy_r3,"CBOB needs R5 ablation")
         out=out.with_name(out.name+"-cbob")
@@ -936,7 +942,7 @@ def main():
         revision=R3 if args.case=="B" and args.stage in ("ablation","qualify","external",r3_panel.STAGE,r5_panel.STAGE) else None
         p=Problem(base.PHYSICAL,out/"unused",args.case,revision=revision)
         if args.case=="B" and args.stage in ("ablation","external",r5_panel.STAGE) and not args.legacy_r3:
-            r4.enable(p,joint=args.joint_improvement,cbob=args.cbob,boundary=args.boundary)
+            r4.enable(p,joint=args.joint_improvement,cbob=args.cbob,boundary=args.boundary,r9=args.r9)
         plan=plan_for(p,code,args.stage,args.workers)
         if "case_b_installation" in plan:
             if not p.revision:
@@ -994,7 +1000,7 @@ def main():
                 require(start["code"]==code and start["initial_only"] and start["instrumentation_ready"]
                         and start.get("protocol")==plan.get("protocol") and start.get("joint")==plan.get("joint")
                         and start.get("cbob")==plan.get("cbob")
-                        and start.get("boundary")==plan.get("boundary")
+                        and start.get("boundary")==plan.get("boundary") and start.get("r9")==plan.get("r9")
                         and start["stage"]=="ablation" and start["revision"]==R3
                         and start["new_calls"]==48 and start["autonomous_evaluations"]==0
                         and start["panel_audit"]["panel_commit"]==r3_start.COMMIT,

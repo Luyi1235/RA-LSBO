@@ -114,6 +114,8 @@ def preview(p,arm,seed,init):
         out.update(seed=seed,arm=arm,stage=q["risk_stage"],winner=engine.pending[0],
                    layout=pick["candidate"]["discrete"]["prop_layout"],
                    forecast=q["prediction"]["p_energy_projected"])
+        if getattr(p,"r9",False):
+            out["r9"]=r4.R9
         if getattr(p,"boundary",False):
             out.update(boundary=r4.BOUNDARY, **r4.decision_fields(q,boundary=True))
         if getattr(p,"cbob",False):
@@ -129,6 +131,7 @@ def main():
     parser.add_argument("--seeds",type=int,nargs="+")
     parser.add_argument("--arms",choices=policies.ARMS,nargs="+")
     ranking=parser.add_mutually_exclusive_group()
+    ranking.add_argument("--r9",action="store_true",help="Audit the R9 objective with R8 weights")
     ranking.add_argument("--boundary",action="store_true",help="Audit R8 on the same archive")
     ranking.add_argument("--cbob",action="store_true",help="Audit R7 rankings on the same archive")
     args=parser.parse_args()
@@ -136,7 +139,7 @@ def main():
     torch.set_num_interop_threads(1)
     plan,rows=archived(args.archive)
     p=domain.Problem(FROZEN,"unused",revision=domain.R3)
-    r4.enable(p,cbob=args.cbob,boundary=args.boundary)
+    r4.enable(p,cbob=args.cbob,boundary=args.boundary,r9=args.r9)
     hardware.enable_motor_screen(p)
     for seed,arm,seq in histories(plan,rows):
         if (args.seeds and seed not in args.seeds) or (args.arms and arm not in args.arms):

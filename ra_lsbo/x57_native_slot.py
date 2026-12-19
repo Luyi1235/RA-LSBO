@@ -1,7 +1,7 @@
 """Instrument the frozen optimizer at its raw-pool and final-ranking boundaries."""
 
 import inspect
-from types import MethodType
+from types import FunctionType, MethodType
 from textwrap import dedent
 
 import numpy as np
@@ -198,6 +198,23 @@ def configure_native_search(optimizer, *, reserve, joint_final=False, audit=Fals
             args[1]=transport_trend(args[0],args[1])
             args[5]=True
         policy = getattr(optimizer, "risk_policy", None)
+        objective = getattr(policy, "fit_objective", None)
+        if objective is not None:
+            # Give this constructor a private fitter. No global mutation and no
+            # redundant ARD fit. Every named constraint keeps its original GP.
+            init = factory.__init__
+            fit_gp = init.__globals__["fit_gp"]
+
+            def fit(x, target, steps, mean_module=None, name="objective"):
+                if name == "objective":
+                    return objective(x, target)
+                return fit_gp(x, target, steps, mean_module, name=name)
+
+            scoped = FunctionType(init.__code__, dict(init.__globals__, fit_gp=fit),
+                                  init.__name__, init.__defaults__, init.__closure__)
+            factory = type("ObjectiveSurrogate", (factory,), {"__init__":scoped})
+            args = list(args)
+            args[5] = False
         priors = tuple(getattr(policy, "priors", {})) + tuple(getattr(policy, "local_margins", ()))
         if not priors:
             return factory(*args, **kwargs)

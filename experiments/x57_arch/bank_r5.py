@@ -18,6 +18,7 @@ import torch
 
 from ra_lsbo.risk_core import mixed_gp, joint as coupling
 from ra_lsbo.risk_core.cbob import log_weight
+from ra_lsbo.risk_core.objective import fit_objective, log_gain
 from ra_lsbo.risk_core.boundary import log_bonus
 from .review_r4 import archived
 from .review_r5 import (ARMS, EPS, N32, FixedKernel, MISSION_SEGMENTS, OutputObservation,
@@ -35,6 +36,18 @@ def fast(a,b,stable_tail=False):
         m=math.exp(-.5*t*t-.5*math.log(2*math.pi)-log_ndtr(t))
         return (-m if a==-np.inf else m),1.-m*(m+t)
     return _original(a,b,stable_tail)
+
+
+@torch.no_grad()
+def objective_utility(x, done, left, y, best):
+    # No latent encoder in this cheap replay. Omit the three ordinal risk IDs.
+    design=x[:,:-3]
+    scale=max(y.std(ddof=1),1.e-8)
+    z=x.new_tensor((y-y.mean())/scale)
+    gp=fit_objective(design[done],z[:,None])
+    post=gp.posterior(design[left])
+    return log_gain(post.mean,post.variance.clamp_min(1.e-12).sqrt(),
+                    (best-y.mean())/scale).exp().reshape(-1).numpy()
 
 
 def signed_probability(data, done, left, group, kernel, warm, *, cbob=False, boundary=False):
@@ -70,7 +83,8 @@ def signed_probability(data, done, left, group, kernel, warm, *, cbob=False, bou
 
 
 def race(data,variables,seed,arm,*,coupled=False,trace=False,signed=False,
-         rank_start=False,diverse=False,unresolved=False,cbob=False,boundary=False):
+         rank_start=False,diverse=False,unresolved=False,cbob=False,boundary=False,r9=False):
+    boundary=boundary or r9
     if cbob and boundary:
         raise ValueError("Incompatible acquisition functions")
     if cbob or boundary:
@@ -122,7 +136,9 @@ def race(data,variables,seed,arm,*,coupled=False,trace=False,signed=False,
                 y=np.array([labels[i][3] for i in done])
                 gap=y.mean()+(y-y.mean())@w-best
                 sd=max(.01,y.std())*np.sqrt(np.maximum(1.-(w*cross).sum(0),1.e-12))
-                if warm:
+                if warm and r9:
+                    utility=objective_utility(x,done,left,y,best)
+                elif warm:
                     utility=gap*ndtr(gap/sd)+sd*np.exp(-.5*(gap/sd)**2)/math.sqrt(2.*math.pi)
                 else:
                     # No incumbent. Compare against every complete objective in this history.
@@ -207,6 +223,8 @@ def race(data,variables,seed,arm,*,coupled=False,trace=False,signed=False,
     if cbob or boundary:
         details=dict(first=next((n for n,i in enumerate(visited,1) if labels[i][-1]>0.),None))
         details["boundary" if boundary else "cbob"]=True
+        if r9:
+            details["r9"]=True
     if trace:
         # Only the post-run audit can access all unselected outcomes.
         outcomes=[observe(j) for j in range(len(data))]
@@ -266,6 +284,7 @@ if __name__=="__main__":
     parser.add_argument("--signed",action="store_true",help="Use separate signed margins instead of a pass label")
     parser.add_argument("--summary",action="store_true",help="Paired run with one compact JSON report")
     ranking=parser.add_mutually_exclusive_group()
+    ranking.add_argument("--r9",action="store_true",help="R9 objective without latent dimensions and R8 weights")
     ranking.add_argument("--boundary",action="store_true",help="R8 two-group weights, implies --signed")
     ranking.add_argument("--cbob",action="store_true",help="R7 dynamic engineering weights, implies --signed")
     parser.add_argument("--holdout-own",action="store_true",help="Remove a seed's historical autonomous designs")
@@ -274,7 +293,7 @@ if __name__=="__main__":
     cold.add_argument("--diverse",action="store_true",help="Weight cold feasibility by design novelty")
     cold.add_argument("--unresolved",action="store_true",help="Cold novelty only near missing terminal margins")
     args=parser.parse_args()
-    if (args.cbob or args.boundary) and (args.paired or args.summary or args.diverse or args.rank_start or args.unresolved):
+    if (args.cbob or args.boundary or args.r9) and (args.paired or args.summary or args.diverse or args.rank_start or args.unresolved):
         parser.error("Use the selected acquisition separately from R6 and cold-start alternatives")
     if args.holdout_own and args.summary:
         parser.error("Holdout pools have different sizes, use per-run output")
@@ -307,7 +326,7 @@ if __name__=="__main__":
                 for coupled in ([False,True] if paired else [False]):
                     result=race(pool,plan["variables"],seed,k,coupled=coupled,trace=paired,
                                 signed=args.signed,rank_start=args.rank_start,
-                                diverse=args.diverse,unresolved=args.unresolved,cbob=args.cbob,boundary=args.boundary)
+                                diverse=args.diverse,unresolved=args.unresolved,cbob=args.cbob,boundary=args.boundary,r9=args.r9)
                     if args.holdout_own:
                         result.update(holdout_own=True,pool_size=len(pool))
                     if args.summary:
