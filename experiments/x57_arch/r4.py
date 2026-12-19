@@ -4,6 +4,7 @@ import numpy as np
 from . import domain, integration
 from .failures import VERSION as REJECTION_RULE
 from ra_lsbo.support_search import SEARCH
+from ra_lsbo.risk_core.cbob import BETA
 
 PROTOCOL="case_b_r5"
 SEARCH_RULE=dict(SEARCH, strategy="alternating_axial_escape_v2",axial_escape=True)
@@ -25,7 +26,13 @@ JOINT=dict(version="r6", acquisition="conditional_rank_feasible_improvement",
            cold="nearest_missing_terminal_margin_conditional_sd")
 
 
-def enable(p, *, joint=False):
+CBOB=dict(version="r7", acquisition="eicb_signed_margins", beta=BETA,
+          cold="unchanged", energy="unchanged", unsupported="unchanged")
+
+
+def enable(p, *, joint=False, cbob=False):
+    domain.mass.require(not ((joint or getattr(p,"joint_improvement",False)) and
+                             (cbob or getattr(p,"cbob",False))),"Choose a single acquisition")
     domain.mass.require(p.case=="B" and p.revision==domain.R3,"R5 requires Case B R3 physics")
     if not getattr(p,"r4",False):
         from ra_lsbo.budget import digest
@@ -36,6 +43,11 @@ def enable(p, *, joint=False):
         from ra_lsbo.budget import digest
         p.joint_improvement=True
         p.schema_id=digest([p.schema_id,JOINT])
+        p.contract_id=digest([p.contract_id,p.schema_id])
+    if cbob and not getattr(p,"cbob",False):
+        from ra_lsbo.budget import digest
+        p.cbob=True
+        p.schema_id=digest([p.schema_id,CBOB])
         p.contract_id=digest([p.contract_id,p.schema_id])
 
 
@@ -91,7 +103,7 @@ def raw_view(rows):
     return [dict(r,score=r["kg_per_kWh"]) for r in rows]
 
 
-def decision_fields(proposal, *, joint=False):
+def decision_fields(proposal, *, joint=False, cbob=False):
     """Keep raw forecasts distinct from acquisition inputs and fixed-pool diagnostics."""
     pred=proposal.get("prediction") or {}
     experts=proposal.get("energy_experts") or {}
@@ -99,6 +111,10 @@ def decision_fields(proposal, *, joint=False):
     end=trace.get("cold") or trace.get("final") or {}
     effects=end.get("effects",{})
     extra={}
+    if cbob or "cbob" in proposal:
+        gain=effects.get("cbob",{})
+        extra.update(cbob_log_gain=gain.get("log_value"), cbob_flip=gain.get("strict_flip"),
+                     cbob_alternative=gain.get("alternative"))
     if joint or "joint_forecast" in proposal:
         forecast=proposal.get("joint_forecast") or {}
         extra={"joint_"+k:forecast.get(k) for k in ("theta","n","q","log_factor","mean","sd")}

@@ -9,6 +9,8 @@ from experiments.x57_case_b_formal.cold_margin import BoundaryGP
 from experiments.x57_case_b_formal.model import END
 from experiments.x57_case_b_sharing.adapter import BranchMap, MARGINS
 from experiments.x57_multirisk.adapter import MultiRisk
+from ra_lsbo.risk_core.cbob import log_weight
+from ra_lsbo.risk_core.completion_refinement import LOG_MIN_COMPLETION, RiskWeightedRefinement
 from ra_lsbo.risk_core.observations import OutputObservation, finite
 from ra_lsbo.x57_cold_risk import CompletionPosterior
 from ra_lsbo.x57_energy_stop import verified_stop, STATUS
@@ -92,6 +94,7 @@ class Margin:
         ids=self.router.index(flat) if self.router is not None else flat.new_zeros(len(flat),dtype=torch.long)
         mean=flat[:,:1]*0.
         var=torch.ones_like(mean)
+        supported=torch.zeros_like(mean,dtype=torch.bool)
         for key in ids.unique().tolist():
             if key not in self.models:
                 continue
@@ -100,8 +103,38 @@ class Margin:
             post=model.posterior(flat[ix,:self.n] if self.router is not None else flat[ix])
             mean=mean.index_copy(0,ix,post.mean-threshold)
             var=var.index_copy(0,ix,post.variance)
+            supported[ix]=True
         shape=(*x.shape[:-1],1)
-        return SimpleNamespace(mean=mean.reshape(shape),variance=var.reshape(shape))
+        return SimpleNamespace(mean=mean.reshape(shape),variance=var.reshape(shape),
+                               supported=supported.reshape(shape))
+
+
+class BalancedRefinement(RiskWeightedRefinement):
+    """R7 uses dynamic weights only for fitted terminal engineering margins."""
+
+    @staticmethod
+    def margin_weight(name, z, post):
+        if name in MARGINS:
+            return log_weight(z, supported=post.supported)
+        return torch.special.log_ndtr(z)
+
+    def log_acquisition(self, features):
+        raw = self.native.native
+        require(raw.improvement is not None and raw.domain_model is None and raw.success_model is None,
+                "Expected the warm R5 objective without native solver heuristics")
+        x = (features - raw.offset) / raw.scale
+        value = raw.improvement(x)
+        for name in raw.required_constraints:
+            if name not in raw.constraints:
+                value = value - math.log(2.)
+                continue
+            model, threshold = raw.constraints[name]
+            post = model.posterior(x)
+            z = (threshold - post.mean) / post.variance.clamp_min(1.e-12).sqrt()
+            value = value + self.margin_weight(name, z, post).squeeze(-1).squeeze(-1)
+        energy = self.native.energy.log_probability(features).squeeze(-1)
+        reach = self.completion.log_probability(features).squeeze(-1).clamp_min(LOG_MIN_COMPLETION)
+        return value + energy + reach
 
 
 class Policy(RiskPolicy):
@@ -149,6 +182,8 @@ class Engine(MultiRisk):
         super().__init__(problem,seed,initial,folder,"direct",excluded,budget=END)
         self.variant=arm
         self.optimizer.risk_policy=Policy(problem.space,self.optimizer.settings.local_branches,arm)
+        if getattr(problem,"cbob",False):
+            self.optimizer.risk_policy.refinement=BalancedRefinement
         self.optimizer.transport_prior=False
         self.accepted=self.optimizer.accepted
 
@@ -216,6 +251,11 @@ class Engine(MultiRisk):
                                   p_reach_projected=pooled)
         info.update(risk_audit=trace,energy_experts=ep,p_complete=reach,
                     performance_prior=r4.SPEC["performance_prior"],protocol=r4.PROTOCOL)
+        if getattr(self.problem,"cbob",False):
+            info["cbob"]=r4.CBOB
+            require(all(("cbob" in trace[k]["effects"])==(k in ("raw","final"))
+                        for k in ("cold_raw","cold","raw","final") if k in trace),
+                    "Dynamic weights outside the audited performance stage")
         return picked
 
 

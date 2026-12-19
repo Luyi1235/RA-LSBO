@@ -234,6 +234,10 @@ def smoke(p,points,arm,cold,tmp):
                         and q["engineering_energy_fit"]["axes"]==len(p.space.continuous)
                         and q["engineering_energy_fit"]["mode"]=="verified_prefix_gp"
                         and q["engineering_energy_fit"]["dispatch_cap_Wh"]==45000.,"Wrong R5 settings")
+                if getattr(p,"cbob",False):
+                    require(q.get("cbob")==r4.CBOB and "joint_forecast" not in q
+                            and (r4.decision_fields(q)["cbob_log_gain"] is None)==cold,
+                            "Wrong CBOB stage")
                 if getattr(p,"joint_improvement",False):
                     require((q["joint_forecast"] is None)==cold,"Wrong refinement stage")
             elif p.revision==R3:
@@ -265,7 +269,8 @@ def serve():
             from . import r4
             require(msg["protocol"]==r4.PROTOCOL,"Unknown policy protocol")
             require(msg.get("joint") in (None,r4.JOINT),"Unknown refinement")
-            r4.enable(p,joint=msg.get("joint") is not None)
+            require(msg.get("cbob") in (None,r4.CBOB),"Unknown margin weights")
+            r4.enable(p,joint=msg.get("joint") is not None,cbob=msg.get("cbob") is not None)
         if p.case=="B":
             from . import hardware
             hardware.enable_motor_screen(p)

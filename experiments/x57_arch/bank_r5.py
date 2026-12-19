@@ -17,6 +17,7 @@ from scipy.special import log_ndtr, ndtr
 import torch
 
 from ra_lsbo.risk_core import mixed_gp, joint as coupling
+from ra_lsbo.risk_core.cbob import log_weight
 from .review_r4 import archived
 from .review_r5 import (ARMS, EPS, N32, FixedKernel, MISSION_SEGMENTS, OutputObservation,
                         PrefixGP, calibration, features, fuse, group_divisors,
@@ -35,7 +36,7 @@ def fast(a,b,stable_tail=False):
     return _original(a,b,stable_tail)
 
 
-def signed_probability(data, done, left, group, kernel, warm):
+def signed_probability(data, done, left, group, kernel, warm, *, cbob=False):
     """Fixed-kernel analogue of the separate online margin models."""
     from experiments.x57_case_b_sharing.adapter import MARGINS
     # The unobserved group and the inactive cold model each give P=1/2.
@@ -58,12 +59,17 @@ def signed_probability(data, done, left, group, kernel, warm):
             w = np.linalg.solve(kernel[np.ix_(keep, keep)] + 1.e-4*np.eye(len(keep)), cross)
             mean = center + (y-center) @ w
             sd = scale * np.sqrt(np.maximum(1.-(w*cross).sum(0), 1.e-12))
-            log_p[at] += log_ndtr(-mean/sd)
+            z = -mean/sd
+            log_p[at] += log_weight(torch.from_numpy(z)).numpy() if warm and cbob else log_ndtr(z)
     return log_p
 
 
 def race(data,variables,seed,arm,*,coupled=False,trace=False,signed=False,
-         rank_start=False,diverse=False,unresolved=False):
+         rank_start=False,diverse=False,unresolved=False,cbob=False):
+    if cbob:
+        if coupled or trace or rank_start or diverse or unresolved:
+            raise ValueError("CBOB uses the original cold start and no joint correction")
+        signed=True
     tags={}
     x=torch.tensor([features(r,variables,tags) for r in data],dtype=torch.double)
     d=(x.shape[1]-3)//2
@@ -127,7 +133,7 @@ def race(data,variables,seed,arm,*,coupled=False,trace=False,signed=False,
             weights=np.linalg.solve(joint[np.ix_(visited,visited)]+1.e-4*np.eye(len(visited)),kx)
             utility=utility*np.sqrt(np.maximum(1.-(kx*weights).sum(axis=0),1.e-12))
         if signed:
-            margin=signed_probability(data,done,left,group,joint,warm)
+            margin=signed_probability(data,done,left,group,joint,warm,cbob=cbob)
             other=np.exp(margin)
         pr=None
         if arm!=3:
@@ -186,6 +192,8 @@ def race(data,variables,seed,arm,*,coupled=False,trace=False,signed=False,
                                                        labels[i][3],result>0))
         curve.append(max(best,result))
     details={}
+    if cbob:
+        details=dict(cbob=True,first=next((n for n,i in enumerate(visited,1) if labels[i][-1]>0.),None))
     if trace:
         # Only the post-run audit can access all unselected outcomes.
         outcomes=[observe(j) for j in range(len(data))]
@@ -232,23 +240,37 @@ def summarize(results):
     return report
 
 
+def exclude_own(rows, ledger, seed):
+    """Exclude all autonomous designs from this seed, even across duplicated IDs."""
+    blocked={r["candidate_id"] for r in ledger if r["seed"]==seed and r["arm"]!="shared"}
+    return [r for r in rows if r["candidate_id"] not in blocked]
+
+
 if __name__=="__main__":
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument("folder",type=Path)
     parser.add_argument("--paired",action="store_true",help="Run both acquisitions, including same-history audits")
     parser.add_argument("--signed",action="store_true",help="Use separate signed margins instead of a pass label")
     parser.add_argument("--summary",action="store_true",help="Paired run with one compact JSON report")
+    parser.add_argument("--cbob",action="store_true",help="R7 dynamic engineering weights, implies --signed")
+    parser.add_argument("--holdout-own",action="store_true",help="Remove a seed's historical autonomous designs")
     cold=parser.add_mutually_exclusive_group()
     cold.add_argument("--rank-start",action="store_true",help="Offline cold-start rank sensitivity check")
     cold.add_argument("--diverse",action="store_true",help="Weight cold feasibility by design novelty")
     cold.add_argument("--unresolved",action="store_true",help="Cold novelty only near missing terminal margins")
     args=parser.parse_args()
+    if args.cbob and (args.paired or args.summary or args.diverse or args.rank_start or args.unresolved):
+        parser.error("Use --cbob separately from R6 and cold-start alternatives")
+    if args.holdout_own and args.summary:
+        parser.error("Holdout pools have different sizes, use per-run output")
     torch.set_num_threads(1)
     source=args.folder/"calls.jsonl.gz"
     if hashlib.sha256(source.read_bytes()).hexdigest()==N32:
         plan=json.loads((args.folder/"plan.json").read_bytes())
         unique={}
-        for r in map(json.loads,gzip.open(source)):
+        with gzip.open(source) as archive:
+            ledger=list(map(json.loads,archive))
+        for r in ledger:
             # Charge only one visit per physical design in the finite pool.
             old=unique.setdefault(r["candidate_id"],r)
             if old is not r and ("shared" in (r["arm"],old["arm"]) or
@@ -258,17 +280,21 @@ if __name__=="__main__":
         rows=list(unique.values())
     else:
         plan,rows=archived(args.folder)
+        ledger=rows
     if len({r["candidate_id"] for r in rows})!=len(rows):
         raise ValueError("Duplicated historical candidates")
     paired=args.paired or args.summary
     results=[]
     with patch.object(mixed_gp,"_truncated_moments",fast):
         for seed in plan["seeds"]:
+            pool=exclude_own(rows,ledger,seed) if args.holdout_own else rows
             for k in range(4):
                 for coupled in ([False,True] if paired else [False]):
-                    result=race(rows,plan["variables"],seed,k,coupled=coupled,trace=paired,
+                    result=race(pool,plan["variables"],seed,k,coupled=coupled,trace=paired,
                                 signed=args.signed,rank_start=args.rank_start,
-                                diverse=args.diverse,unresolved=args.unresolved)
+                                diverse=args.diverse,unresolved=args.unresolved,cbob=args.cbob)
+                    if args.holdout_own:
+                        result.update(holdout_own=True,pool_size=len(pool))
                     if args.summary:
                         results.append(result)
                     else:

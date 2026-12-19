@@ -135,20 +135,26 @@ class RiskPolicy:
         if hasattr(fitted, "correction"):
             terms["joint_dependence"] = fitted.correction(x)
         self.record(stage, candidates, scores, x, normalized, e.energy, raw.required_constraints,
-                    raw.constraints, terms, branches)
+                    raw.constraints, terms, branches, margin_weight=getattr(fitted, "margin_weight", None))
 
     @torch.no_grad()
-    def record(self, stage, candidates, scores, x, normalized, energy, names, models, terms, branches=None):
+    def record(self, stage, candidates, scores, x, normalized, energy, names, models, terms, branches=None,
+               *, margin_weight=None):
         if STALL not in names or "usable_energy" in names or len(set(names)) != len(names):
             raise ValueError("Missing or duplicate risk factor")
         terms["usable_energy"] = energy.log_probability(x)
+        weight_gain = np.zeros(len(scores)) if margin_weight is not None else None
         for name in names:
             if name not in models:
                 terms[name] = torch.full((len(scores),), math.log(.5), dtype=torch.double)
                 continue
             model, threshold = models[name]
             p = model.posterior(normalized)
-            terms[name] = torch.special.log_ndtr((threshold-p.mean)/p.variance.clamp_min(1e-12).sqrt())
+            z = (threshold-p.mean)/p.variance.clamp_min(1e-12).sqrt()
+            raw = torch.special.log_ndtr(z)
+            terms[name] = raw if margin_weight is None else margin_weight(name, z, p)
+            if weight_gain is not None:
+                weight_gain += (terms[name] - raw).reshape(-1).numpy()
         arrays = {k: np.asarray(v).reshape(-1) for k, v in terms.items()}
         scores = np.asarray(scores).reshape(-1)
         if not np.isfinite(scores).all() or not np.allclose(sum(arrays.values()), scores, atol=1e-7, rtol=1e-8):
@@ -167,6 +173,10 @@ class RiskPolicy:
                 return list(dict.fromkeys(self.space.branch_key(candidates[j].discrete) for j in order))[:self.quota]
         chosen = branches(scores) if branches is not None else None
         effects = {}
+        # The margin terms already contain the adjusted weights. Subtract the
+        # total gain only for a fixed-pool comparison with ordinary CEI.
+        if weight_gain is not None:
+            arrays["cbob"] = weight_gain
         for key, term in arrays.items():
             without = scores-term
             j = winner(without)
