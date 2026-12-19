@@ -106,7 +106,7 @@ class RALSBO(model.Policy):
         super().tell(dict(row,arm=model.DIRECT))
 
 
-def policy(p,arm,seed,initial,folder):
+def _policy(p,arm,seed,initial,folder):
     if arm=="local_risk":
         from experiments.x57_case_b_sharing.adapter import Arm
         return Arm(p,arm,seed,initial,folder)
@@ -116,6 +116,16 @@ def policy(p,arm,seed,initial,folder):
     if arm==METHOD:
         return RALSBO(p,seed,initial,folder)
     return model.Policy(p,arm,seed,initial,folder)
+
+
+def policy(p,arm,seed,initial,folder):
+    state=_policy(p,arm,seed,initial,folder)
+    if p.revision and arm in ARMS:
+        from ra_lsbo.support_search import SupportSearch
+        engine=state.engine
+        engine.optimizer.support_search=SupportSearch(engine.history)
+        engine.optimizer.representation.cruise_axes=len(p.space.continuous)
+    return state
 
 
 def synthetic_phase(tag,cmd,count):
@@ -163,6 +173,13 @@ def smoke(p,points,arm,cold,tmp):
     keys=[]
     for pos in (9,10):
         pick=state.ask()
+        if p.revision and arm in ARMS:
+            q=pick["proposal"]
+            if arm!="no_risk_head":
+                require(q["engineering_energy_fit"]["cruise_axes"]==len(p.space.continuous),
+                        "Missing additive cruise component")
+            if not cold and pos==10:
+                require(q["support_search"]["mode"]=="bounded","Recovery smoke check failed")
         row=fixture(p,seed,arm,pos,pick,cold)
         keys.append(row["candidate_id"])
         state.tell(row)
@@ -179,7 +196,7 @@ def serve():
             import torch
             torch.set_num_threads(1)
             torch.set_num_interop_threads(1)
-        p=Problem(msg["physical"],Path(tmp)/"unused",msg["case"])
+        p=Problem(msg["physical"],Path(tmp)/"unused",msg["case"],revision=msg.get("revision"))
         if p.case=="B":
             from . import hardware
             hardware.enable_motor_screen(p)

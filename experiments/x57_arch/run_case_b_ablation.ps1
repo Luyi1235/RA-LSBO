@@ -30,12 +30,14 @@ function Confirm-Archive([string]$id, [int]$node) {
     if ($report.code -ne $ExpectedSha -or $report.case -ne 'B' -or $report.peak -gt 12) {
         throw "Wrong run in $name"
     }
-    if ($report.low_speed.dual -ne 'current' -or ($report.new_calls + $report.replayed_calls) -ne $report.evaluations) {
+    if ($report.revision -ne 'case_b_r2' -or $report.replayed_calls -ne 0 -or
+        $report.low_speed.dual -ne 'current' -or ($report.new_calls + $report.replayed_calls) -ne $report.evaluations) {
         throw "Wrong feedback policy or replay count in $name"
     }
     if ($id -eq $qual) {
         if ($report.stage -ne 'qualify' -or $report.qualified -ne $true -or
-            $report.evaluations -ne 4 -or $report.reused_calls -ne 8) { throw 'Physical gate failed' }
+            $report.evaluations -ne 12 -or $report.reused_calls -ne 0 -or
+            $report.complete_by_layout.paired_current -ne $true) { throw 'Physical gate failed' }
     } elseif ($report.stage -ne 'ablation' -or $report.checkpoint -ne $node -or
               $report.evaluations -ne $expected[$node] -or
               @($report.summary | Where-Object { $_.arm -ceq 'RA-LSBO' -and $_.n -eq $node }).Count -ne 6) {
@@ -55,9 +57,10 @@ try {
     $status = git status --porcelain --untracked-files=no
     if ($LASTEXITCODE -or $status) { throw 'Expected clean tracked files' }
     $old = Get-CimInstance Win32_Process -Filter "Name='python.exe'" | Where-Object {
-        $_.CommandLine -like '*2211524289*' -and $_.CommandLine -like '*x57_arch*'
+        $_.CommandLine -match 'x57_arch[\\/]run\.py' -and
+            $_.CommandLine -match '(--case\s+B\b|--worker.*x57-arch-b-|--service)'
     }
-    if ($old) { throw 'Wait for the previous Case B processes to exit before replay' }
+    if ($old) { throw 'Wait for the previous Case B processes to exit before starting R2' }
     $complete = $true
     foreach ($node in $nodes) {
         if (!(Confirm-Archive $study $node)) { $complete = $false }
@@ -66,7 +69,7 @@ try {
     $qualified = Confirm-Archive $qual 12
     git fetch origin results/x57-arch-b-qualify-3c5895e559-n12 results/x57-arch-b-breadth-6ffb782956-n72
     if ($LASTEXITCODE) { throw 'Missing P0 or P0.12 archive' }
-    & $py -B -m unittest experiments.x57_arch.test_arch experiments.x57_arch.test_case_b experiments.x57_arch.test_current_feedback
+    & $py -B -m unittest experiments.x57_arch.test_arch experiments.x57_arch.test_case_b experiments.x57_arch.test_current_feedback experiments.x57_arch.test_case_b_r2
     if ($LASTEXITCODE) { throw 'Case B tests failed' }
     foreach ($stage in 'qualify','ablation') {
         & $py -B -u $entry --case B --stage $stage --workers 12 --until 64 --prepare-only
@@ -74,7 +77,10 @@ try {
     }
     $gate = Read-StudyJson "$runs\$qual\plan.json"
     $plan = Read-StudyJson "$runs\$study\plan.json"
-    if ($gate.code -ne $head -or $gate.expected_calls -ne 4 -or $plan.code -ne $head -or
+    if ($gate.code -ne $head -or $gate.expected_calls -ne 12 -or $plan.code -ne $head -or
+        $gate.revision -ne 'case_b_r2' -or $plan.revision -ne 'case_b_r2' -or
+        $plan.search.strategy -ne 'alternating_feasible_neighbourhood_v1' -or
+        $plan.case_b_installation.total_from -ne 'lift_total_N' -or
         $plan.stage -ne 'ablation' -or $plan.case -ne 'B' -or $plan.workers -ne 12 -or
         $plan.low_speed.dual -ne 'current' -or $gate.low_speed.dual -ne 'current' -or
         $plan.total_budget -ne 64 -or $plan.initial -ne 8 -or $plan.expected_calls -ne 1392 -or

@@ -22,7 +22,15 @@ ASSUMPTIONS = dict(auxiliary_control="motor_nominal_voltage_fraction_v1",
                    auxiliary_design_altitude_m=0., auxiliary_reference_rpm=5200.)
 
 
-def variables(space, case):
+R2 = "case_b_r2"
+R2_AREA = (9.5, 14.)
+R2_DER = (.82, .96)
+R2_ICA = .94
+R2_THRUST = (420., 630.)
+R2_COUNTS = (4, 8)
+
+
+def variables(space, case, revision=None):
     from lsbo.space import Variable
     result=[]
     for v in space.variables:
@@ -32,14 +40,21 @@ def variables(space, case):
             v=replace(v,values=LAYOUTS)
         if v.name in ("tip_prop_diameter","tip_prop_rpm"):
             v=replace(v,active_when={"prop_layout": (TIP,DUAL)})
+        if revision == R2 and v.name == "wing_area":
+            v=replace(v,bounds=R2_AREA,default=12.)
         result.append(v)
     cond={"prop_layout":(DUAL,)}
-    result.extend([Variable("lift_count","ordinal",8,values=(4,8,12),active_when=cond),
+    result.extend([Variable("lift_count","ordinal",8,values=R2_COUNTS if revision==R2 else (4,8,12),active_when=cond),
                    Variable("lift_blades","ordinal",5,values=(4,5),active_when=cond)])
     for name,lo,hi,ref in [
         ("lift_diameter",.45,.69,.58), ("lift_spread",.70,1.,.90),
         ("lift_rpm",4500.,5900.,5200.), ("depart_command",.82,1.,.93),
         ("climb_command",.82,1.,.94)]:
+        if revision==R2:
+            if name=="depart_command":
+                lo,hi=R2_DER
+            if name=="climb_command":
+                name,lo,hi,ref="lift_total_N",*R2_THRUST,525.
         result.append(Variable(name,"continuous",ref,bounds=(lo,hi),active_when=cond))
     # Kink chord between root and virtual tip. This replaces the independent t/c coordinate.
     result.append(Variable("kink_progress","continuous",.5438,bounds=(.32,.76)))
@@ -51,7 +66,7 @@ def project(point):
     c,d=point["continuous"].copy(),point["discrete"].copy()
     c.pop("kink_progress")
     for k in LIFT:
-        c.pop(k)
+        c.pop("lift_total_N" if k=="climb_command" and "lift_total_N" in c else k)
     for k in ("lift_count","lift_blades"):
         d.pop(k)
     if d["prop_layout"]==DUAL:
@@ -157,14 +172,17 @@ def expected(physical,task):
 
 
 class Problem(model.Problem):
-    def __init__(self,physical,work,case="B"):
+    def __init__(self,physical,work,case="B", *, revision=None):
         super().__init__(physical,work)
         from lsbo.space import DesignSpace
         mass.require(case in ("A","B"),"Case")
-        self.case=case
-        self.space=self.problem.space=DesignSpace(variables(self.space,case))
+        mass.require(revision is None or (revision==R2 and case=="B"),"Unknown study revision")
+        self.case, self.revision=case,revision
+        self.space=self.problem.space=DesignSpace(variables(self.space,case,revision))
         self.problem.precheck=lambda point:layout(self.space.canonical(point).to_dict(),self.config["geometry"])[2]
         self.schema_id=digest([self.schema_id,case,[v.__dict__ for v in self.space.variables],TC,ASSUMPTIONS])
+        if revision:
+            self.schema_id=digest([self.schema_id,revision,R2_ICA])
         self.contract_id=digest([self.contract_id,self.schema_id])
 
     def request(self,proposal,code,seed,arm,pos):
@@ -172,6 +190,10 @@ class Problem(model.Problem):
         mass.require(self.canonical(point)==point,"Noncanonical design")
         check=self.precheck(point)
         mass.require(all(v<=0 for v in check.values()),"Static rejection")
+        if self.revision==R2:
+            # This screen belongs to sizing. The worker recomputes it in _size.
+            # Keep the original aircraft constraint vector unchanged.
+            check.pop("auxiliary_motor_size",None)
         candidate,p=project(point)
         ident=self.space.key(self.candidate_class(**point))
         key=f"{seed}/{arm}/{pos:03d}"
@@ -198,3 +220,31 @@ def roster(p,seed,index):
         mass.require(len(pts)>=16,"Cannot fill screened roster "+family)
         groups.append(_select(p.space,pts))
     return [groups[(j+index)%3][j//3].to_dict() for j in range(8)]
+
+
+def paired_roster(p, seed, index):
+    """One matched random wing per seed plus five independently screened designs."""
+    points=roster(p,seed,index)
+    rng=np.random.default_rng(np.random.SeedSequence([seed, 1]))
+    for _ in range(128):
+        wing=p.space.sample(rng)
+        # Central half-box only for shared continuous coordinates of this triad.
+        common={v.name for v in p.space.continuous if "prop_layout" not in v.active_when}
+        common.update(("tip_prop_rpm","tip_prop_diameter"))
+        u=rng.uniform(.25,.75,len(p.space.continuous))
+        paired=[]
+        for x in points[:3]:
+            d=dict(x["discrete"])
+            for k in ("wing_airfoil","has_winglet","blade_count"):
+                d[k]=wing.discrete[k]
+            vector=p.space.unit(p.candidate_class(**x))
+            for j,v in enumerate(p.space.continuous):
+                if v.name in common:
+                    vector[j]=u[j]
+            c=p.space.from_unit(vector,d)
+            if max(p.problem.precheck(c).values())>0:
+                break
+            paired.append(c.to_dict())
+        if len(paired)==3:
+            return paired+points[3:]
+    raise ValueError("No common statically admissible wing")

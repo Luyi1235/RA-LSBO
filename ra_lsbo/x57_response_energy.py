@@ -52,9 +52,13 @@ def evidence(row, mask_stop=False):
 class HierarchicalGP(MixedObservationGP):
     branch_only = False
 
+    def __init__(self, *args, axes=0, **kwargs):
+        self.axes = axes
+        super().__init__(*args, **kwargs)
+
     def _kernel(self, left, right):
         return self.settings.signal_variance * hierarchical_kernel(torch.from_numpy(left), torch.from_numpy(right), self.settings.length_scale,
-                                                                     self.branch_only).numpy()
+                                                                     self.branch_only, axes=self.axes).numpy()
 
 
 class BranchCruiseGP(HierarchicalGP):
@@ -69,14 +73,16 @@ class BranchRemainingGP(MixedObservationGP):
 
 
 class Component:
-    def __init__(self, x, observations, seed, settings, hierarchy=False, branch_only=False):
+    def __init__(self, x, observations, seed, settings, hierarchy=False, branch_only=False, *, axes=0):
         self.branch_only = branch_only
         self.settings = settings
         self.hierarchy = hierarchy
         model_type = HierarchicalGP if hierarchy else MixedObservationGP
         if branch_only:
             model_type = BranchCruiseGP if hierarchy else BranchRemainingGP
-        self.model = model_type(x.numpy(), observations, seed, settings)
+        self.axes = axes
+        options = dict(axes=axes) if hierarchy else {}
+        self.model = model_type(x.numpy(), observations, seed, settings, **options)
         model = self.model
         if not model.diagnostics["converged"]:
             raise FloatingPointError("Remaining energy EP did not converge")
@@ -92,7 +98,7 @@ class Component:
 
     def kernel(self, x, y):
         if self.hierarchy:
-            return self.settings.signal_variance * hierarchical_kernel(x, y, self.settings.length_scale, self.branch_only)
+            return self.settings.signal_variance * hierarchical_kernel(x, y, self.settings.length_scale, self.branch_only, axes=self.axes)
         if self.branch_only:
             same = x[..., -1, None] == y[..., -1]
             x, y = x[..., :-1], y[..., :-1]
@@ -163,7 +169,8 @@ class ResponseEnergyPosterior:
         else:
             cruise_inputs = inputs
         cruise, remaining = zip(*self.evidence)
-        self.cruise = Component(cruise_inputs, cruise, seed, CRUISE_SETTINGS, hierarchy, branch_only)
+        axes = getattr(rep, "cruise_axes", 0) if hierarchy else 0
+        self.cruise = Component(cruise_inputs, cruise, seed, CRUISE_SETTINGS, hierarchy, branch_only, axes=axes)
         if branch_only:
             inputs = torch.cat((inputs, tags[:, -1:]), dim=-1)
         self.remaining = Component(inputs, remaining, seed, REMAINING_SETTINGS, branch_only=branch_only)
@@ -190,7 +197,8 @@ class ResponseEnergyPosterior:
         return torch.special.log_ndtr((1. - cruise - remaining) / (cruise_var+remaining_var).sqrt())
 
     def audit(self):
-        return dict(mode="common_stage_response", hierarchical_cruise=self.hierarchy, mask_stop=self.mask_stop,
+        extra = dict(cruise_axes=self.cruise.axes) if self.cruise.axes else {}
+        return dict(mode="common_stage_response", hierarchical_cruise=self.hierarchy, mask_stop=self.mask_stop, **extra,
                     partial_cruise=self.partial_cruise, missing_reasons=self.missing_reasons,
                     cruise=self.cruise.model.diagnostics, remaining=self.remaining.model.diagnostics,
                     partial_observations=[asdict(pair[1]) for pair in self.evidence if pair[1].kind == "interval"])

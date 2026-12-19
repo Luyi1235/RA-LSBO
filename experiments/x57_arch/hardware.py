@@ -100,12 +100,24 @@ ATLAS_LIFT = {"ref": (4, .97, 630.), "small": (4, .97, 630.), "large": (4, .97, 
 
 
 def envelope_model(point):
-    """Case B candidate installation for variable auxiliary rotors at fixed total thrust."""
+    """Size the same motor, rotor and installation that the mission will fly."""
     c, d = point["continuous"], point["discrete"]
     require(d["prop_layout"] == domain.DUAL and d["lift_count"] in (4, 8, 12)
             and .45 <= c["lift_diameter"] <= .69 and 4500. <= c["lift_rpm"] <= 5900.,
             "Outside auxiliary geometry range")
-    return _size(point, None, "joint", SPEC["matched_total_N"], diameter=c["lift_diameter"])
+    if "lift_total_N" not in c:
+        return _size(point, None, "joint", SPEC["matched_total_N"], diameter=c["lift_diameter"])
+    thrust = c["lift_total_N"]
+    require(domain.R2_THRUST[0] <= thrust <= domain.R2_THRUST[1] and
+            domain.R2_DER[0] <= c["depart_command"] <= domain.R2_DER[1] and
+            d["lift_count"] in domain.R2_COUNTS and "climb_command" not in c,
+            "Invalid R2 auxiliary configuration")
+    spec = _size(point, None, "joint", thrust, diameter=c["lift_diameter"])
+    # Sensitivity assumption. Scale motor housing diameter with installed motor
+    # volume, retaining a packaging floor. Keep length, pylon and folding losses.
+    ratio = spec["motor_each_kg"] / SPEC["motor_kg"]
+    scale = max(R2_INSTALLATION["min_diameter_ratio"], ratio**(1./3.))
+    return dict(spec, nacelle_m=spec["nacelle_m"]*scale, diameter_ratio=scale)
 
 
 def _motor_factor(power, torque):
@@ -157,6 +169,11 @@ CASE_B = dict(wingtip_fraction=1., leading_edge_fraction=.8, main_exposed_fracti
               official="current", reference_alpha_deg=8., current="verified_48x5")
 
 
+R2_INSTALLATION = dict(CASE_B, total_N=None, total_from="lift_total_N",
+                       sizing="envelope_motor_volume", min_diameter_ratio=.80,
+                       ica_command=domain.R2_ICA, revision=domain.R2)
+
+
 def enable_motor_screen(p):
     """Enforce the existing reference motor limit before any online evaluation."""
     require(p.case == "B", "Wrong case for auxiliary motor sizing")
@@ -166,9 +183,11 @@ def enable_motor_screen(p):
         checks = native(candidate)
         x = p.space.canonical(candidate)
         if x.discrete["prop_layout"] == domain.DUAL:
-            power = power_estimate(CASE_B["total_N"]/x.discrete["lift_count"], x.continuous["lift_diameter"])
+            total = x.continuous.get("lift_total_N", CASE_B["total_N"])
+            power = power_estimate(total/x.discrete["lift_count"], x.continuous["lift_diameter"])
             ratio = _motor_factor(power, power/(x.continuous["lift_rpm"]*math.pi/30))
-            if ratio > 1.:
+            # Fixed-branch SLSQP requires the same vector on both sides of the limit.
+            if p.revision == domain.R2 or ratio > 1.:
                 return dict(checks, auxiliary_motor_size=ratio-1.)
         return checks
     p.problem.precheck = screen
@@ -181,7 +200,8 @@ def case_b_task(task):
     if x["discrete"]["prop_layout"] != domain.DUAL:
         return task
     spec = envelope_model(x)
-    return dict(task, case_b_installation=CASE_B, hardware_probe=spec,
+    rule = R2_INSTALLATION if "lift_total_N" in x["continuous"] else CASE_B
+    return dict(task, case_b_installation=rule, hardware_probe=spec,
                 installed=installation(task["installed"], x, spec))
 
 

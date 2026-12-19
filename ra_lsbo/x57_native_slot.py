@@ -105,6 +105,21 @@ def configure_native_search(optimizer, *, reserve, joint_final=False, audit=Fals
             '        challenger = {"mode": "joint_score_only"}\n'
             '    elif self.settings.screen_solver_risk:\n        index, screening = select_candidate',
     }
+    # Apply the optional recovery region before scoring. Rebuild pool keys
+    # for local deduplication and constrain the acquisition optimizer too.
+    for mark, insert in (
+        ("    raw_pool_count = len(candidates)",
+         "    support = getattr(self, 'support_search', None)\n"
+         "    if support is not None:\n"
+         "        candidates = support.pool(self, candidates)\n"
+         "        if support.boxes:\n"
+         "            structured_count = len(candidates)\n"
+         "            candidate_keys = {self.space.key(c) for c in candidates}\n"
+         "            target = None\n"),
+        ("        local_bounds = torch.tensor(np.stack([lb, ub]), dtype=torch.double)",
+         "        if support is not None:\n"
+         "            lb, ub = support.bounds(self.space, candidate, active, lb, ub)\n")):
+        changes[mark] = insert + mark
     if screen_after is not None:
         key = '    if self.settings.screen_solver_risk:\n        index, screening = select_candidate'
         changes[key] = changes[key].replace(
@@ -187,7 +202,13 @@ def configure_native_search(optimizer, *, reserve, joint_final=False, audit=Fals
             trace["weighted"] = getattr(result, "completion", None) is not None
             return result
 
+        support = getattr(native, "support_search", None)
+        if support is not None:
+            support.audit = {}
         point, info = adapted(native, phase, refine_surrogate=capture if refine_surrogate else None)
+        if support is not None and support.audit:
+            support.verify(native.space, point)
+            info["support_search"] = support.audit
         if audit:
             info["native_trace"] = {k: v for k, v in trace.items() if k != "parts"}
             info["acquisition_components"] = trace.get("parts", {}).get(native.space.key(point))

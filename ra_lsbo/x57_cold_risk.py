@@ -17,10 +17,20 @@ from .x57_energy_surrogate import (
 )
 
 
-def _kernel(left, right, divisor, branch_only=False):
+def _kernel(left, right, divisor, branch_only=False, *, axes=0):
     delta = left.unsqueeze(-2) - right
     radius = 5.**.5 * torch.linalg.vector_norm(delta[..., :-3] / divisor, dim=-1)
     latent = (1 + radius + radius.square() / 3) * torch.exp(-radius)
+    if axes:
+        # Each unit coordinate travels with its activity bit. The sum of
+        # per-coordinate Matérn kernels and the joint kernel is PSD with unit
+        # diagonal. Only the continuous/latent block changes, before routing.
+        if 2*axes > delta.shape[-1]-3:
+            raise ValueError("Missing coordinate masks")
+        pairs = torch.stack((delta[..., :axes],delta[..., axes:2*axes]),dim=-1)
+        r = 5.**.5 * torch.linalg.vector_norm(pairs / divisor, dim=-1)
+        marginal = ((1 + r + r.square()/3)*torch.exp(-r)).mean(dim=-1)
+        latent = .5 * (latent + marginal)
     ordinal = torch.exp(-.5 * delta[..., -3].square())
     same_layout = (delta[..., -2] == 0).to(latent.dtype)
     same_branch = (delta[..., -1] == 0).to(latent.dtype)

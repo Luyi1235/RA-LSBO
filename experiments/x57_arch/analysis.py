@@ -144,3 +144,75 @@ def drawing(p,views):
         text=point["discrete"]["prop_layout"]
         lines.append(f'<text x="{mid-245}" y="349" font-size="14">{text}   /   span {b:.2f} m</text>')
     return "".join(lines+['<text x="34" y="375" font-size="12">Same scale. Front disk positions show lateral stations and diameters only, not mounting height or blade shape.</text></g></svg>'])
+
+
+def discovery(rows):
+    """Conditional search outcomes. Shared observations are counted just once."""
+    from .domain import LAYOUTS
+    groups={}
+    for r in rows:
+        groups.setdefault((r["seed"],r["arm"]),[]).append(r)
+    output=[]
+    pooled=best(rows)
+    for (seed,arm),group in groups.items():
+        reference=best(group)
+        for layout_name in LAYOUTS:
+            visits=[r for r in group if r["candidate"]["discrete"]["prop_layout"]==layout_name]
+            usable=[r for r in visits if r["feedback"]["usable"]]
+            winner=best(usable)
+            close=[r for r in usable if r["score"]>=.97*reference["score"]]
+            competitive=[r for r in usable if r["score"]>=.97*pooled["score"]]
+            output.append(dict(seed=seed,arm=arm,layout=layout_name,visits=len(visits),
+                pooled_best=pooled["score"] if pooled else None,pooled_within_3pct=len(competitive),
+                first_pooled_3pct=competitive[0]["evaluation"] if competitive else None,
+                energy_stop=sum(r["feedback"]["outcome"]=="engineering_energy_stop" for r in visits),
+                quarantine=sum(bool(r["feedback"].get("stall_quarantine")) for r in visits),
+                usable=len(usable),rate=len(usable)/len(visits) if visits else None,
+                first_usable=usable[0]["evaluation"] if usable else None,
+                best=winner["score"] if winner else None,reference=reference["score"] if reference else None,
+                gap_pct=100*(1-winner["score"]/reference["score"]) if winner else None,
+                within_3pct=len(close),first_within_3pct=close[0]["evaluation"] if close else None))
+    return output
+
+
+def search_steps(rows):
+    steps=[]
+    for r in rows:
+        q=r["proposal"]
+        pred=q.get("prediction") or {}
+        search=q.get("support_search",{})
+        c=r["candidate"]["continuous"]
+        low=r.get("low_speed",{})
+        hw=r.get("hardware_probe") or {}
+        steps.append(dict(call_id=r["call_id"],seed=r["seed"],arm=r["arm"],evaluation=r["evaluation"],
+            stage=q.get("risk_stage"),mode=search.get("mode"),misses=search.get("misses"),
+            radius=search.get("radius"),exact=q.get("exact_objectives"),
+            partial=(q.get("engineering_energy_fit") or {}).get("partial_cruise"),
+            p_energy=pred.get("p_usable_energy"),p_complete=pred.get("p_complete"),
+            layout=r["candidate"]["discrete"]["prop_layout"],area=c["wing_area"],payload=r["payload_kg"],
+            total_N=hw.get("total_N"),nacelle_m=hw.get("nacelle_m"),aux_I_ratio=low.get("aux_I_ratio"),
+            aux_load=low.get("aux_load"),outcome=r["feedback"]["outcome"],
+            usable=r["feedback"]["usable"],score=r["score"] if r["feedback"]["usable"] else None))
+    return steps
+
+
+def thrust_pairs(rows):
+    from .domain import DUAL
+    group=[r for r in rows if r["candidate"]["discrete"]["prop_layout"]==DUAL]
+    if len(group)!=6:
+        raise ValueError("Missing auxiliary endpoints")
+    out=[]
+    for l,h in zip(group[::2],group[1::2]):
+        x,y=l["candidate"],h["candidate"]
+        if (x["discrete"]!=y["discrete"] or x["continuous"]["lift_total_N"]!=420.
+            or y["continuous"]["lift_total_N"]!=630.
+            or dict(x["continuous"],lift_total_N=630.)!=y["continuous"]):
+            raise ValueError("Unmatched auxiliary thrust pair")
+        a,b=l["feedback"],h["feedback"]
+        ok=all(r.get("low_speed",{}).get("selected")=="current" for r in (l,h))
+        out.append(dict(area=x["continuous"]["wing_area"],count=x["discrete"]["lift_count"],
+            both_resolved=ok,light=a["outcome"],heavy=b["outcome"],
+            light_minus_heavy_Wh=a["objective_Wh"]-b["objective_Wh"] if ok else None,
+            light_minus_heavy_stall_g=a["constraints"]["stall_speed"]-b["constraints"]["stall_speed"]
+            if ok else None))
+    return out

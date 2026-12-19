@@ -104,6 +104,9 @@ def append_auxiliary(evaluator,config,template,aux,task):
 
 
 def phase_command(tag,c):
+    if tag == "ICA" and "lift_total_N" in c:
+        from .domain import R2_ICA
+        return R2_ICA
     return c["depart_command"] if tag=="DER" else c["climb_command"] if tag=="ICA" else 0.
 
 
