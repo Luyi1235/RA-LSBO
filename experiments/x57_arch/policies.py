@@ -17,8 +17,12 @@ ARMS=(METHOD,"no_partial_energy","local_risk","no_risk_head")
 EXTERNAL=model.ARMS[1:]
 
 
-def validate(task,raw,audit,constraints,checks):
-    row=original(task,raw,audit,constraints,checks)
+def validate(task,raw,audit,constraints,checks,*,isolate=False):
+    if isolate and raw.get("status")=="evaluation_error:ValueError":
+        from .failures import power_receipt
+        row=power_receipt(task,raw,audit,constraints,checks)
+    else:
+        row=original(task,raw,audit,constraints,checks)
     if task.get("study_revision")==R3:
         from ra_lsbo.x57_energy_stop import DISPATCH_WH, CAP_WH, first_crossing, dispatch_cap
         m=raw["metrics"]
@@ -82,6 +86,8 @@ def record(task,proposal,receipt,raw,folder):
     row=model.record(task,old,receipt,raw,folder,
                      bounds=R3_PAYLOAD if task.get("study_revision")==R3 else model.BOUNDS)
     row.update(candidate=task["point"],hardware=receipt["hardware"])
+    if "power_chain_failure" in receipt:
+        row["power_chain_failure"]=receipt["power_chain_failure"]
     if task.get("study_revision")==R3:
         from ra_lsbo.x57_energy_stop import DISPATCH_WH
         row.update(dispatch_cap_Wh=DISPATCH_WH)

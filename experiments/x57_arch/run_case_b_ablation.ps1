@@ -77,7 +77,7 @@ try {
     }
     git fetch --no-tags origin "results/$panel" results/x57-arch-b-qualify-3c5895e559-n12 results/x57-arch-b-breadth-6ffb782956-n72
     if ($LASTEXITCODE) { throw 'Missing test or audit data' }
-    & $py -B -m unittest experiments.x57_arch.test_arch experiments.x57_arch.test_case_b experiments.x57_arch.test_current_feedback experiments.x57_arch.test_case_b_r2 experiments.x57_arch.test_case_b_r3 experiments.x57_arch.test_r3_start experiments.x57_arch.test_r4 experiments.x57_arch.test_speed_review
+    & $py -B -m unittest experiments.x57_arch.test_arch experiments.x57_arch.test_case_b experiments.x57_arch.test_current_feedback experiments.x57_arch.test_case_b_r2 experiments.x57_arch.test_case_b_r3 experiments.x57_arch.test_r3_start experiments.x57_arch.test_r4 experiments.x57_arch.test_failures experiments.x57_arch.test_speed_review
     if ($LASTEXITCODE) { throw 'Case B tests failed' }
     & $py -B -u $entry --case B --stage ablation --workers 12 --until 64 --prepare-only
     if ($LASTEXITCODE) { throw 'Ablation preparation failed' }
@@ -86,6 +86,7 @@ try {
         $plan.roster_design -ne 'balanced_screened_lhs' -or $plan.protocol -ne 'case_b_r4' -or
         $plan.performance_prior -ne 'native_learned_then_constant' -or $plan.units -ne 'transport_utility' -or
         $plan.study.dual_credit_cap -ne 0.02 -or
+        $plan.study.failure_policy -ne 'case_b_point_rejection_v1' -or
         $plan.shared_start.commit -ne $resultSha -or $plan.shared_start.shared_only -ne 48 -or
         $plan.dispatch_cap_Wh -ne 45000 -or $plan.low_speed.alpha_deg -ne 8 -or
         $plan.search.strategy -ne 'alternating_axial_escape_v2' -or
@@ -106,7 +107,7 @@ try {
         return
     }
     & $py -B -u $entry --case B --stage ablation --workers 12 --until 64
-    if ($LASTEXITCODE) { throw 'Inspect progress, optimizer logs and receipts' }
+    if ($LASTEXITCODE) { throw 'Check isolated.json, progress and worker receipts. Healthy trajectories may have finished.' }
     foreach ($node in $nodes) {
         if (!(Confirm-Archive $node)) { throw "Missing archive n$node" }
     }

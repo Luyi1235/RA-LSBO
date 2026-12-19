@@ -54,6 +54,7 @@ def score(plan,rows):
     loss=[]
     stall=[]
     terminal=[]
+    effects=[]
     for _,_,seq in histories(plan,rows):
         log_odds=0.
         ids={}
@@ -62,7 +63,7 @@ def score(plan,rows):
         n=x.shape[1]//2
         divisor=x.new_tensor(.5*group_divisors(2*n+4,n,.4,1.5)[:2*n])
         matrix=_kernel(inputs,inputs,divisor).numpy()
-        e,r=[],[]
+        e,r,exact,exact_finished=[],[],[],[]
         g=[r["feedback"]["constraints"].get("stall_speed") for r in seq]
         for i,p in enumerate(forecast(seq,variables),8):
             target,partial,complete=p[4],p[6],p[7]
@@ -74,11 +75,19 @@ def score(plan,rows):
             pe=expit(logit(m)+intercept(e))
             pr=expit(logit(b)+intercept(r))
             projected=min(pe,.5*(pe+pr))
-            probs=np.array([partial,complete,m,m*b,min(m,b),pe,projected])
+            ce=expit(logit(complete)+intercept(exact))
+            ce_finished=expit(logit(complete)+intercept(exact_finished))
+            probs=np.array([partial,complete,m,m*b,min(m,b),pe,projected,
+                            min(ce,(ce+pr)/2.),min(ce_finished,(ce_finished+pr)/2.),
+                            (partial+complete)/2.,min(complete,(complete+b)/2.)])
+            effects.append((pe>pr,pe-projected,weight))
             reached=float(seq[i]["feedback"]["completion"] is True)
             terminal.append((np.array([b,pr,max(projected,pr)])-reached)**2)
             r.append((b,reached))
             e.append((m,target))
+            exact.append((complete,target))
+            if reached:
+                exact_finished.append((complete,target))
             errors=(probs-target)**2
             log_odds+=errors[1]-errors[0]
             loss.append(errors)
@@ -93,8 +102,12 @@ def score(plan,rows):
             original=math.exp(chosen["effects"]["stall_speed"]["log_value"])
             stall.append((g[i]<=0,original,scaled))
     u=np.array(stall)
-    return dict(queries=len(loss),energy_brier=dict(zip(
-                ["partial","exact","mixture","product","minimum","calibrated_energy","ordered"],
+    binding,change,weight=np.asarray(effects).T
+    return dict(queries=len(loss),reach_binding=int(binding.sum()),mean_reduction=float(change.mean()),
+                partial_weight_mean=float(weight.mean()),energy_brier=dict(zip(
+                ["partial","exact","mixture","product","minimum","calibrated_energy","ordered",
+                 "A1_ordered","A1_no_stop_in_energy_calibration","A3_fixed_half_no_calibration",
+                 "A1_no_calibration"],
                 np.mean(loss,axis=0).tolist())),reach_brier_base_calibrated_ordered=np.mean(terminal,axis=0).tolist(),
                 stall_labels=len(u),stall_brier_logged_scaled=((u[:,1:]-u[:,:1])**2).mean(axis=0).tolist(),
                 stall_correct_logged_scaled=((u[:,1:]>=.5)==u[:,:1]).sum(axis=0).tolist())

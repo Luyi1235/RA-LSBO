@@ -311,7 +311,17 @@ def install(task,audit):
             report["dep_group_schedule"]=dict(phases=[
                 dict(segment=r["segment"],auxiliary=tags,state="active" if r["command"] else "stopped")
                 for r in audit["phases"]],audit_status="passed" if audit["phases"] else "missing")
-        collect_original(candidate,evaluator,report)
+        try:
+            collect_original(candidate,evaluator,report)
+        except ValueError as error:
+            from . import failures
+            if str(error)==failures.MESSAGE and task.get("study_revision")==R3:
+                try:
+                    audit["power_chain_failure"]=failures.capture(candidate,evaluator)
+                except Exception:
+                    # Never replace the frozen evaluator's exception with an audit error.
+                    traceback.print_exc()
+            raise
         report["dep_diagnostics"].update(high_lift_operating_group_implemented=bool(aux),
             variable_installed_propulsion_mass_implemented=True,
             mass_assumptions="preliminary_sensitivity_only")

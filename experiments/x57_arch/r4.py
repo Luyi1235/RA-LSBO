@@ -2,12 +2,14 @@
 import math
 import numpy as np
 from . import domain
+from .failures import VERSION as REJECTION_RULE
 from ra_lsbo.support_search import SEARCH
 
 PROTOCOL="case_b_r4"
 SEARCH_RULE=dict(SEARCH, strategy="alternating_axial_escape_v2",axial_escape=True)
 CREDIT_CAP=.02
 SPEC=dict(version=PROTOCOL, performance_prior="native_learned_then_constant",
+          failure_policy=REJECTION_RULE,
           duplicate_tolerance=float(np.sqrt(np.finfo(float).eps)),
           cruise_subspace=['wing_area','aspect_ratio','payload_kg'], stall_output="V_times_sqrt_S", cold_inactive="constant",
           dispatch_event="observed_terminal_vs_verified_dispatch_stop",

@@ -15,6 +15,9 @@ from experiments.x57_case_b_formal.service import service
 from ra_lsbo.x57_cold_worker import sha256
 from ra_lsbo.budget import digest
 from contextlib import ExitStack
+from functools import partial
+from threading import Event
+import traceback
 from time import monotonic
 from experiments.x57_case_b_formal.model import EXTERNAL as GP_METHODS
 import argparse
@@ -347,7 +350,8 @@ def verified(root,p,plan,s,arm,i):
     audit,start,raw=[base.read(f/(name+".json")) for name in ("mass","started","response")]
     require(audit["response_sha256"]==sha256(f/"response.json") and start["request_hash"]==digest(task),
             "Unverified task identity")
-    r=validate(task,raw,audit,p.required_constraints,expected(p.base,task)[task["design"]])
+    r=validate(task,raw,audit,p.required_constraints,expected(p.base,task)[task["design"]],
+               isolate=plan.get("protocol")==r4.PROTOCOL)
     r.update(start=start["start"],finish=audit["finish"],pid=start["pid"])
     row=checked_record(plan,task,pick,r,raw,f)
     row["response_sha256"]=audit["response_sha256"]
@@ -367,6 +371,42 @@ class Campaign(core.Campaign):
         self.arms=tuple(plan["arms"])
         self.local={}
         self.histories={}
+        self.isolate=plan.get("protocol")==r4.PROTOCOL
+        self.blocked={}
+
+    def mark_blocked(self,seed,arm,error):
+        key=f"{seed}/{arm}"
+        with self.guard:
+            if key in self.blocked:
+                return
+            self.blocked[key]=dict(error=type(error).__name__,message=str(error),
+                                   traceback=traceback.format_exc())
+            base.write(self.out/"isolated.json",self.blocked)
+            print("ISOLATED",key,error,flush=True)
+
+    def independent(self,seed,arm,fn,*args):
+        # Keep KeyboardInterrupt and SystemExit at campaign scope. Never invent
+        # an observation for a lost worker, an ambiguous receipt or an optimizer error.
+        if not self.isolate:
+            return fn(*args)
+        if f"{seed}/{arm}" in self.blocked or f"{seed}/shared" in self.blocked:
+            return
+        try:
+            return fn(*args)
+        except Exception as error:
+            self.mark_blocked(seed,arm,error)
+
+    def read_start(self,s):
+        self.initial[s]=[verified(self.comparison,self.p,self.plan,s,"shared",i) for i in range(1,9)]
+
+    def read_paid(self,root,s,arm,n):
+        return [verified(root,self.p,self.plan,s,arm,i) for i in range(9,n+1)]
+
+    def partial_checkpoint(self,n):
+        base.write(self.out/f"incomplete-n{n}.json",
+                   dict(code=self.plan["code"],checkpoint=n,complete=False,
+                        blocked=sorted(self.blocked),row_files=sorted(self.done)))
+        print("INCOMPLETE",n,sorted(self.blocked),"No paired result published.",flush=True)
 
     def progress(self):
         with self.guard:
@@ -374,6 +414,7 @@ class Campaign(core.Campaign):
             elapsed=monotonic()-self.start
             eta=(self.total-n)*elapsed/(n-self.before)/3600 if n>self.before else None
             base.write(self.out/"progress.json",dict(settled=n,expected=self.total,active=sorted(self.active),
+                                                     isolated=sorted(self.blocked),
                                                      elapsed_s=elapsed,eta_h=eta))
             print(f"{n}/{self.total} ({100*n/self.total:.1f}%) | active {len(self.active)}/{self.plan['workers']} "
                   f"| ETA {round(eta,2) if eta is not None else '-'} h | {', '.join(sorted(self.active))}",flush=True)
@@ -391,11 +432,22 @@ class Campaign(core.Campaign):
                     "Resume proposal mismatch "+task["key"])
             pick=saved
         else:
+            if self.isolate:
+                require(not any((folder/f).exists() for f in ("started.json","row.json","response.json")),
+                        "Missing original selection "+task["key"])
             base.write(path,pick)
+        if self.isolate and (folder/"row.json").exists():
+            return verified(self.out,self.p,self.plan,s,arm,i)
+        if self.isolate and not (folder/"started.json").exists():
+            require(not any((folder/f).exists() for f in ("response.json","mass.json","settled.json")),
+                    "Missing worker claim "+task["key"])
         row=reuse_observation(self.out,self.p,self.plan,task,pick,folder)
         if row is None:
+            # The legacy dispatcher sets its supplied event on any exception.
+            # A per-call event keeps such a failure local to the affected history.
             receipt=base.evaluate(parent,task,self.p.required_constraints,expected(self.p.base,task),
-                                  self.stop,entry=ENTRY,validator=validate)
+                                  Event() if self.isolate else self.stop,entry=ENTRY,
+                                  validator=partial(validate,isolate=True) if self.isolate else validate)
             row=checked_record(self.plan,task,pick,receipt,base.read(folder/"response.json"),folder)
             row["response_sha256"]=sha256(folder/"response.json")
         core.pin(folder/"row.json",row)
@@ -423,6 +475,12 @@ class Campaign(core.Campaign):
         report.update(code=self.plan["code"],new_calls=len(rows),peak=peak,case=self.p.case,stage=self.stage)
         if self.plan.get("protocol")==r4.PROTOCOL:
             report.update(protocol=r4.PROTOCOL,study=r4.SPEC,raw_unit="kg/kWh")
+            rejected=[r for r in rows if "power_chain_failure" in r]
+            report["invalid_propulsion_power"]=len(rejected)
+            files["power_rejections.json"]=json.dumps(
+                [dict(call_id=r["call_id"],candidate_id=r["candidate_id"],
+                      response_sha256=r["response_sha256"],violations=r["power_chain_failure"])
+                 for r in rejected],sort_keys=True,indent=2,allow_nan=False)
             files["reward_sensitivity.csv"]=r4.sensitivity(rows)
             files["raw_discovery.csv"]=analysis.discovery(r4.raw_view(rows))
         if self.plan.get("revision") in (R2,R3):
@@ -522,7 +580,10 @@ class Campaign(core.Campaign):
             exe=self.exe if arm in GP_METHODS else sys.executable
             child=ExitStack()
             with self.guard:
-                self.stack.enter_context(child)
+                if self.isolate:
+                    self.stack.callback(self.close_service,seed,arm,child)
+                else:
+                    self.stack.enter_context(child)
             self.live[key]=child.enter_context(service(ENTRY,exe,self.out/f"{seed}-{arm}.log",msg))
         step=self.live[key]
         for i in range(len(history)+1,end+1):
@@ -532,6 +593,12 @@ class Campaign(core.Campaign):
             history.append(row)
         if end==END:
             step(seed,history[-1],False)
+
+    def close_service(self,seed,arm,child):
+        try:
+            child.close()
+        except Exception as error:
+            self.mark_blocked(seed,arm,error)
 
     def options(self,s,a):
         return dict(arm=a,seed=s,schema_id=self.p.schema_id,case=self.p.case,physical=str(self.p.base),
@@ -568,7 +635,10 @@ class Campaign(core.Campaign):
 
     def export_start(self):
         self.previews={}
-        self.jobs([(f"preview/{s}/{a}",self.preview,(s,a)) for s in SEEDS for a in self.arms])
+        self.jobs([(f"preview/{s}/{a}",self.independent,(s,a,self.preview,s,a)) for s in SEEDS for a in self.arms])
+        if self.blocked:
+            self.partial_checkpoint(INITIAL)
+            return
         previews=[self.previews[s,a] for s in SEEDS for a in self.arms]
         rows=[r for s in SEEDS for r in self.initial[s]]
         audit=r3_start.evidence(self.p,self.plan,core.HOME)
@@ -587,12 +657,17 @@ class Campaign(core.Campaign):
         traces=[]
         files={}
         for s in SEEDS:
-            shared=[verified(self.comparison,self.p,self.plan,s,"shared",i) for i in range(1,9)]
+            self.independent(s,"shared",self.read_start,s)
+            if self.blocked:
+                return self.partial_checkpoint(n)
+            shared=self.initial[s]
             if self.stage=="ablation":
                 rows+=shared
             for a in (self.arms if self.stage=="ablation" else (METHOD,*self.arms)):
                 owner=self.comparison if a==METHOD else self.out
-                paid=[verified(owner,self.p,self.plan,s,a,i) for i in range(9,n+1)]
+                paid=self.independent(s,a,self.read_paid,owner,s,a,n)
+                if self.blocked:
+                    return self.partial_checkpoint(n)
                 if a in self.arms:
                     rows+=paid
                 history=shared+paid
@@ -643,6 +718,10 @@ class Campaign(core.Campaign):
             print("Stage target",target,"through",stop,"of",END,flush=True)
         from experiments.x57_five_method_paper.durable import locked
         for claim in self.tasks.glob("*/*/*/started.json"):
+            if self.isolate:
+                # Reading this slot is scoped to its owner. The dispatcher
+                # never launches a worker for a pre-existing started.json.
+                continue
             with locked(claim.parent/"worker.lock"):
                 require(all((claim.parent/n).exists() for n in ("mass.json","response.json")),
                         "Inspect interrupted worker, do not redispatch "+str(claim))
@@ -737,9 +816,10 @@ class Campaign(core.Campaign):
         else:
             self.jobs([(f"smoke/{a}",self.check,(a,)) for a in self.arms])
             if self.stage=="ablation":
-                self.jobs([(f"{s}/shared/{i}",self.init_point,(s,i)) for i in range(1,9) for s in SEEDS])
+                self.jobs([(f"{s}/shared/{i}",self.independent,(s,"shared",self.init_point,s,i))
+                           for i in range(1,9) for s in SEEDS])
             for s in SEEDS:
-                self.initial[s]=[verified(self.comparison,self.p,self.plan,s,"shared",i) for i in range(1,9)]
+                self.independent(s,"shared",self.read_start,s)
             if stop==INITIAL:
                 self.export_start()
             with ExitStack() as stack:
@@ -748,11 +828,18 @@ class Campaign(core.Campaign):
                     if n>stop:
                         break
                     if not all(f"{s}/{a}/{i:03d}" in self.done for s in SEEDS for a in self.arms for i in range(9,n+1)):
-                        self.jobs([(f"{s}/{a}",self.trajectory,(s,a,n)) for a in self.arms for s in SEEDS])
-                    self.export(n)
+                        self.jobs([(f"{s}/{a}",self.independent,(s,a,self.trajectory,s,a,n))
+                                   for a in self.arms for s in SEEDS])
+                    if self.blocked:
+                        self.partial_checkpoint(n)
+                    else:
+                        self.export(n)
         if self.pending:
             self.flush_uploads()
         require(not self.pending,"Unpublished results. Run the same command to retry.")
+        if self.isolate:
+            base.write(self.out/"isolated.json",self.blocked)
+            require(not self.blocked,"Healthy work completed. Review isolated.json before resuming incomplete tracks.")
 
 
 def main():
@@ -846,9 +933,12 @@ def main():
                         and start["panel_audit"]["panel_commit"]==r3_start.COMMIT,
                         "Review the independent shared starts before autonomous runs")
                 # Fail closed if a previously charged physical evaluation is missing.
-                for s in SEEDS:
-                    for i in range(1,INITIAL+1):
-                        verified(root,p,plan,s,"shared",i)
+                # R4 verifies each start in its own seed before scheduling any
+                # dependent trajectory. Older protocols retain the global gate.
+                if plan.get("protocol")!=r4.PROTOCOL:
+                    for s in SEEDS:
+                        for i in range(1,INITIAL+1):
+                            verified(root,p,plan,s,"shared",i)
         elif args.stage not in (r3_panel.STAGE,"qualify","allocation","cost","nacelle","current","hardware","survey","validation","atlas","refinement","liftmap","area",*exposure.STAGES):
             name=out.name.replace("-"+args.stage+"-","-qualify-")
             gate=base.read(out.parent/name/(name+"-n12")/"report.json")

@@ -1,0 +1,137 @@
+"""Read-only N8 intervention tests. No worker, synthetic evaluation, or optimizer write-back."""
+import argparse
+from contextlib import redirect_stdout
+from copy import deepcopy
+import json
+from pathlib import Path
+import sys
+from tempfile import TemporaryDirectory
+
+import numpy as np
+import torch
+
+from experiments.x57_case_c_payload.prepare import FROZEN
+from ra_lsbo.budget import digest
+from ra_lsbo.x57_energy_stop import STATUS, verified_stop
+from . import domain, hardware, policies, r4, r4_policy as rp
+from .review_r4 import archived, histories
+
+
+def exchange_prefixes(history):
+    """Rotate verified truncated histories while keeping the binary dispatch observations fixed."""
+    rows=deepcopy(history)
+    cuts=[r for r in rows if r["feedback"]["outcome"]==STATUS]
+    if len(cuts)<2 or not all(verified_stop(r["worker_result"]) for r in cuts):
+        raise ValueError("Need at least two verified cuts to test the mask")
+    responses=[r["worker_result"] for r in cuts]
+    for row,other in zip(cuts,responses[1:]+responses[:1]):
+        row["worker_result"]=other
+    return rows
+
+
+def block_check(engine):
+    """For A2 compare posteriors on fixed physical points with and without all other branches."""
+    rep=engine.optimizer.representation
+    arm=policies.ARMS[2]
+    points=[o.candidate for o in engine.optimizer.observations]
+    policy=engine.optimizer.risk_policy
+    keys=[rep.space.branch_key(c.discrete) for c in points]
+    worst=np.zeros(4)
+    def vector(head,reach,x,cs):
+        return torch.stack([head.exact.log_probability(x).exp(),head.partial.log_probability(x).exp(),
+                            reach.log_probability(x).exp(),reach.raw(cs)],dim=-1)
+    with torch.no_grad():
+        for key in dict.fromkeys(keys):
+            idx=[i for i,k in enumerate(keys) if k==key]
+            cs=[points[i] for i in idx]
+            rows=[engine.history[i] for i in idx]
+            head=rp.Energy(rep,cs,rows,engine.seed,engine.energy.bounds,arm)
+            obs=[rp.terminal_observation(r) for r in rows]
+            reach=rp.Reach(rep,cs,obs,engine.seed,branch_only=True)
+            reach.bind_energy(head)
+            x=rep.features(cs)
+            diff=vector(engine.energy,policy.reach,x,cs)-vector(head,reach,x,cs)
+            worst=np.maximum(worst,diff.abs().amax(0).numpy())
+    if worst.max()>1.e-6:
+        raise AssertionError(("Cross-branch discrepancy",worst))
+    return worst.tolist()
+
+
+def preview(p,arm,seed,init):
+    """Inspect the actual final candidate set, including the locally optimized points."""
+    with TemporaryDirectory() as tmp, redirect_stdout(sys.stderr):
+        engine=policies.policy(p,arm,seed,init,Path(tmp)/"trial").engine
+        policy=engine.optimizer.risk_policy
+        original=policy.record
+        out={}
+        @torch.no_grad()
+        def inspect(stage,candidates,scores,x,normalized,energy,names,models,terms,branches=None):
+            original(stage,candidates,scores,x,normalized,energy,names,models,terms,branches)
+            if stage not in ("cold","final"):
+                return
+            ids=[p.space.key(c) for c in candidates]
+            i=ids.index(policy.audit[stage]["winner"])
+            a=np.asarray(scores).reshape(-1)
+            def arr(name):
+                return np.asarray(terms[name]).reshape(-1)
+            def flip(s):
+                return bool(np.max(s)-s[i]>1.e-9)
+            nuisance=sum(arr(k) for k in rp.MARGINS if k!=rp.STALL)
+            reach=arr("completion")
+            out.update(n=len(ids),four_factor=float(np.exp(nuisance[i])),
+                       four_flip=flip(a-nuisance),completion_flip=flip(a-reach),
+                       completion_binding=int((reach < -1.e-9).sum()),
+                       completion_winner_factor=float(np.exp(reach[i])))
+            if arm==policies.ARMS[3] and (policy.reach is not None or np.any(reach)):
+                raise AssertionError("A3 used completion")
+            if arm==policies.ARMS[1] and energy.partial is not None:
+                raise AssertionError("A1 has a partial expert")
+            if arm==policies.ARMS[0]:
+                # At N8 all intercepts are zero. Hold the pool fixed and evaluate
+                # a switch to the complete-only expert, including the order constraint.
+                exact=energy.exact.log_probability(x).exp().reshape(-1).numpy()
+                pr=policy.reach.raw(candidates).numpy().clip(1.e-6,1.)
+                alt=np.minimum(exact,(exact+pr)/2.)
+                out["partial_flip"]=flip(a-arr("usable_energy")-reach+np.log(alt))
+            out["pool_id"]=digest(ids)
+        policy.record=inspect
+        pick=engine.suggest(9)
+        q=pick["proposal"]
+        out.update(seed=seed,arm=arm,stage=q["risk_stage"],winner=engine.pending[0],
+                   layout=pick["candidate"]["discrete"]["prop_layout"],
+                   forecast=q["prediction"]["p_energy_projected"])
+        if arm==policies.ARMS[2]:
+            out["max_abs_delta_exact_partial_factor_reach"]=block_check(engine)
+        return out
+
+
+def main():
+    parser=argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("archive",type=Path)
+    parser.add_argument("--seeds",type=int,nargs="+")
+    parser.add_argument("--arms",choices=policies.ARMS,nargs="+")
+    args=parser.parse_args()
+    torch.set_num_threads(1)
+    torch.set_num_interop_threads(1)
+    plan,rows=archived(args.archive)
+    p=domain.Problem(FROZEN,"unused",revision=domain.R3)
+    r4.enable(p)
+    hardware.enable_motor_screen(p)
+    for seed,arm,seq in histories(plan,rows):
+        if (args.seeds and seed not in args.seeds) or (args.arms and arm not in args.arms):
+            continue
+        init=[r4.objective(t) for t in seq[:8]]
+        result=preview(p,arm,seed,init)
+        if arm in policies.ARMS[:2]:
+            changed=preview(p,arm,seed,exchange_prefixes(init))
+            result["exchange_changed_winner"]=changed["winner"]!=result["winner"]
+            result["exchange_same_pool"]=changed["pool_id"]==result["pool_id"]
+            result["exchange_prediction_delta"]=abs(result["forecast"]-changed["forecast"])
+            if arm==policies.ARMS[1] and (changed["winner"]!=result["winner"] or
+                    not result["exchange_same_pool"] or changed["forecast"]!=result["forecast"]):
+                raise AssertionError("A1 changed under a prefix exchange")
+        print(json.dumps(result,allow_nan=False),flush=True)
+
+
+if __name__=="__main__":
+    main()
