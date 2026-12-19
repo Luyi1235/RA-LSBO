@@ -26,6 +26,7 @@ import json
 import uuid
 
 base=core.base
+MAX_WORKERS=16  # Concurrent jobs. Each worker keeps its numerical libraries single-threaded.
 if __name__=="__main__" and sys.argv[1:2]==["--worker"]:
     def setup(request,audit):
         physics.install(request,audit)
@@ -898,9 +899,10 @@ class Campaign(core.Campaign):
             require(not self.blocked,"Healthy work completed. Review isolated.json before resuming incomplete tracks.")
 
 
-def main():
+def parse_args(argv=None):
     parser=argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--workers",type=int,choices=range(1,13),default=12)
+    parser.add_argument("--workers",type=int,choices=range(1,MAX_WORKERS+1),default=MAX_WORKERS,
+                        help="Maximum concurrent jobs (default: %(default)s)")
     parser.add_argument("--case",choices=("A","B"),default="B")
     parser.add_argument("--stage",choices=(r3_panel.STAGE,r5_panel.STAGE,"qualify","allocation","cost","nacelle","current","hardware","survey","validation","atlas","refinement","liftmap","area",*exposure.STAGES,"ablation","external"),default="qualify")
     parser.add_argument("--until",type=int,choices=NODES,default=64)
@@ -916,7 +918,11 @@ def main():
                         help="R6 cold novelty and joint improvement with R5 physics")
     parser.add_argument("--no-push",action="store_true")
     parser.add_argument("--external-python",type=Path,default=core.EXE)
-    args=parser.parse_args()
+    return parser.parse_args(argv)
+
+
+def main():
+    args=parse_args()
     if args.shared_only:
         require(args.case=="B" and args.stage=="ablation","--shared-only needs Case B ablation")
     from experiments.x57_five_method_paper.durable import locked

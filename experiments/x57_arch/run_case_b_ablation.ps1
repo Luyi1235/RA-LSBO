@@ -3,7 +3,8 @@ param(
     [Parameter(Mandatory=$true)][ValidatePattern('^[0-9a-f]{40}$')][string]$ExpectedSha,
     [switch]$PrepareOnly,
     [switch]$SharedOnly,
-    [switch]$RunAblation
+    [switch]$RunAblation,
+    [ValidateRange(1,16)][int]$Workers = 16
 )
 $ErrorActionPreference = 'Stop'
 if ($RunAblation -and ($SharedOnly -or $PrepareOnly)) { throw 'Conflicting modes' }
@@ -30,7 +31,7 @@ function Confirm-Archive([int]$node) {
     $receipt = Read-StudyJson "$folder\commit.json"
     if (($remote -split '\s+')[0] -ne $receipt.sha) { throw "Archive mismatch $name" }
     $report = Read-StudyJson "$folder\report.json"
-    if ($report.code -ne $ExpectedSha -or $report.case -ne 'B' -or $report.peak -gt 12 -or
+    if ($report.code -ne $ExpectedSha -or $report.case -ne 'B' -or $report.peak -gt $Workers -or
         $report.r9.version -ne 'r9' -or $report.r9.acquisition -ne 'logistic_standardized_improvement' -or
         $report.boundary.version -ne 'r8' -or $report.boundary.acquisition -ne 'grouped_bernoulli_variance' -or
         $report.stage -ne 'ablation' -or $report.checkpoint -ne $node -or
@@ -81,7 +82,7 @@ try {
     if ($LASTEXITCODE) { throw 'Missing test or audit data' }
     & $py -B -m unittest experiments.x57_arch.test_arch experiments.x57_arch.test_case_b experiments.x57_arch.test_current_feedback experiments.x57_arch.test_case_b_r2 experiments.x57_arch.test_case_b_r3 experiments.x57_arch.test_r3_start experiments.x57_arch.test_r4 experiments.x57_arch.test_r5 experiments.x57_arch.test_failures experiments.x57_arch.test_speed_review experiments.x57_arch.test_r6 experiments.x57_arch.test_r7 experiments.x57_arch.test_r8 experiments.x57_arch.test_r9
     if ($LASTEXITCODE) { throw 'Case B tests failed' }
-    & $py -B -u $entry --case B --stage ablation --r9 --workers 12 --until 64 --prepare-only
+    & $py -B -u $entry --case B --stage ablation --r9 --workers $Workers --until 64 --prepare-only
     if ($LASTEXITCODE) { throw 'Ablation preparation failed' }
     $plan = Read-StudyJson "$runs\$study\plan.json"
     if ($plan.code -ne $head -or $plan.revision -ne 'case_b_r3' -or
@@ -96,7 +97,7 @@ try {
         $plan.case_b_installation.total_from -ne 'lift_total_N' -or
         $plan.r9.version -ne 'r9' -or $plan.r9.acquisition -ne 'logistic_standardized_improvement' -or
         $plan.boundary.version -ne 'r8' -or $plan.boundary.acquisition -ne 'grouped_bernoulli_variance' -or
-        $plan.stage -ne 'ablation' -or $plan.case -ne 'B' -or $plan.workers -ne 12 -or
+        $plan.stage -ne 'ablation' -or $plan.case -ne 'B' -or $plan.workers -ne $Workers -or
         $plan.low_speed.dual -ne 'current' -or $plan.total_budget -ne 64 -or
         $plan.initial -ne 8 -or $plan.expected_calls -ne 1392 -or
         ($plan.seeds -join ',') -ne '104729,130363,155921,196613,230003,262147' -or
@@ -106,12 +107,12 @@ try {
     }
     if ($PrepareOnly) { return }
     if (!$RunAblation) {
-        & $py -B -u $entry --case B --stage ablation --r9 --workers 12 --shared-only
+        & $py -B -u $entry --case B --stage ablation --r9 --workers $Workers --shared-only
         if ($LASTEXITCODE -or !(Confirm-Archive 8)) { throw 'Inspect the shared archive' }
         Write-Host 'VERIFIED_SHARED_ONLY 48 calls and 24 proposal previews. No BO flights.'
         return
     }
-    & $py -B -u $entry --case B --stage ablation --r9 --workers 12 --until 64
+    & $py -B -u $entry --case B --stage ablation --r9 --workers $Workers --until 64
     if ($LASTEXITCODE) { throw 'Check isolated.json, progress and worker receipts. Healthy trajectories may have finished.' }
     foreach ($node in $nodes) {
         if (!(Confirm-Archive $node)) { throw "Missing archive n$node" }

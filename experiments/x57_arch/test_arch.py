@@ -13,7 +13,7 @@ import numpy as np
 
 from experiments.x57_case_c_payload.prepare import FROZEN
 from . import analysis,physics,domain,recheck
-from .run import Problem,Campaign,SEEDS,plan_for,probes,base
+from .run import Problem,Campaign,SEEDS,plan_for,probes,base,parse_args
 from .policies import fixture,synthetic_phase
 from ra_lsbo.x57_cold_sampling import risk_coordinates
 from ra_lsbo.budget import digest
@@ -31,9 +31,20 @@ class Study(TestCase):
         for p in Path(__file__).parent.glob("*.py"):
             ast.parse(p.read_bytes(),feature_version=(3,9))
 
+    def test_worker_limit(self):
+        args=["--case","B","--stage","ablation","--r9"]
+        self.assertEqual(parse_args(args).workers,16)
+        for n in (1,12,16):
+            self.assertEqual(parse_args(args+["--workers",str(n)]).workers,n)
+        for n in (0,17):
+            with patch("sys.stderr"), self.assertRaises(SystemExit) as err:
+                parse_args(args+["--workers",str(n)])
+            self.assertEqual(err.exception.code,2)
+
     def test_balance(self):
         from collections import Counter
-        plan=plan_for(self.p,"code","ablation",12)
+        plan=plan_for(self.p,"code","ablation",16)
+        self.assertEqual(plan["workers"],16)
         self.assertEqual(plan["expected_calls"],1392)
         counter=Counter()
         for info in plan["rosters"].values():
