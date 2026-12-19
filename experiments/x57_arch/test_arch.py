@@ -205,6 +205,12 @@ class Study(TestCase):
                                            wing_ref_m2=12.,vehicle_ref_m2=12.,nacelle_CdA_m2=.1,pylon_CdA_m2=0.)
                         if not cmd:
                             phase["residual_CdA_m2"]=task["hardware_probe"]["folded_m2"]
+                    if "installed_drag" in task:
+                        from . import integration
+                        rate=integration.fraction(task,tag)
+                        phase["installed_drag"]=dict(rate=rate,native_cd=.04,reduction_cd=.04*rate,
+                                                      installed_cd=.04*(1.-rate))
+                        phase["aero"]["total_CdA_m2"]=.48*(1.-rate)+phase["residual_CdA_m2"]
                     if not cmd and "cost_probe" in task:
                         phase["residual_CdA_m2"]=domain.stopped_area(point)*task["cost_probe"]["retain_drag"]
                     audit["phases"].append(phase)

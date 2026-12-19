@@ -38,7 +38,7 @@ def block_check(engine):
     keys=[rep.space.branch_key(c.discrete) for c in points]
     worst=np.zeros(4)
     def vector(head,reach,x,cs):
-        return torch.stack([head.exact.log_probability(x).exp(),head.partial.log_probability(x).exp(),
+        return torch.stack([head.log_probability(x).exp(),head.forecast(x)[1].exp(),
                             reach.log_probability(x).exp(),reach.raw(cs)],dim=-1)
     with torch.no_grad():
         for key in dict.fromkeys(keys):
@@ -84,15 +84,15 @@ def preview(p,arm,seed,init):
                        completion_winner_factor=float(np.exp(reach[i])))
             if arm==policies.ARMS[3] and (policy.reach is not None or np.any(reach)):
                 raise AssertionError("A3 used completion")
-            if arm==policies.ARMS[1] and energy.partial is not None:
+            if arm==policies.ARMS[1] and energy.partial:
                 raise AssertionError("A1 has a partial expert")
             if arm==policies.ARMS[0]:
-                # At N8 all intercepts are zero. Hold the pool fixed and evaluate
-                # a switch to the complete-only expert, including the order constraint.
-                exact=energy.exact.log_probability(x).exp().reshape(-1).numpy()
-                pr=policy.reach.raw(candidates).numpy().clip(1.e-6,1.)
-                alt=np.minimum(exact,(exact+pr)/2.)
-                out["partial_flip"]=flip(a-arr("usable_energy")-reach+np.log(alt))
+                rep=engine.optimizer.representation
+                points=[o.candidate for o in engine.optimizer.observations]
+                masked=rp.Energy(rep,points,engine.history,seed,energy.bounds,policies.ARMS[1])
+                raw=policy.reach.raw(candidates)
+                alt=masked.joint(x,raw.reshape(x.shape[:-1]).log())[0].reshape(-1).numpy()
+                out["partial_flip"]=flip(a-arr("usable_energy")-reach+alt)
             out["pool_id"]=digest(ids)
         policy.record=inspect
         pick=engine.suggest(9)
@@ -101,7 +101,7 @@ def preview(p,arm,seed,init):
                    layout=pick["candidate"]["discrete"]["prop_layout"],
                    forecast=q["prediction"]["p_energy_projected"])
         if arm==policies.ARMS[2]:
-            out["max_abs_delta_exact_partial_factor_reach"]=block_check(engine)
+            out["max_abs_delta_energy_implied_factor_reach"]=block_check(engine)
         return out
 
 

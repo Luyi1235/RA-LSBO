@@ -17,7 +17,10 @@ from ra_lsbo.partial_refinement.posterior import group_divisors
 from ra_lsbo.x57_cold_risk import _kernel
 from experiments.x57_case_c_payload.prepare import FROZEN
 from . import domain, hardware, policies, r4
-from .r4_policy import AreaMargin, intercept, terminal_observation
+from .r4_policy import intercept, terminal_observation
+from types import SimpleNamespace
+from ra_lsbo.x57_residual import LIMIT
+from experiments.x57_case_b_formal.cold_margin import BoundaryGP
 from .review_r2 import features
 from .review_r3 import forecast, FixedKernel
 
@@ -43,6 +46,31 @@ def histories(plan,rows):
             if [r["evaluation"] for r in seq]!=list(range(1,17)):
                 raise ValueError("Invalid history")
             yield seed,arm,seq
+
+
+# Historical R4 diagnostic only. The live policy does not consume this transform.
+class AreaMargin:
+    """Fit V*sqrt(S). Recover the original sign against limit*sqrt(S) at the query."""
+    def __init__(self,x,y,axis,area):
+        self.axis=axis
+        self.lo,self.hi=area
+        u=(y+LIMIT)*self.root(x)
+        self.mean=u.mean()
+        # Singletons carry a location but no sample variance.
+        spread=LIMIT*(math.sqrt(self.hi)-math.sqrt(self.lo))/math.sqrt(12.)
+        self.sd=(u.std() if len(u)>1 else u.new_tensor(spread)).clamp_min(1.e-6)
+        self.model=BoundaryGP(x,(u-self.mean)/self.sd)
+        # BoundaryGP's RMS scaling is intended for zero-centered physical margins.
+        # Undo it for the standardized residual and its variance consistently.
+        self.factor=self.model.scale
+
+    def root(self,x):
+        return (self.lo+(self.hi-self.lo)*x[...,self.axis]).clamp_min(1.e-12).sqrt()
+
+    def posterior(self,x):
+        post=self.model.posterior(x)
+        threshold=(LIMIT*self.root(x)-self.mean)/self.sd
+        return SimpleNamespace(mean=post.mean*self.factor-threshold.unsqueeze(-1),variance=post.variance)
 
 
 def score(plan,rows):
@@ -117,21 +145,21 @@ def paired_proposals(plan,rows,mode):
     """Reset RNG and rebuild the optimizer for every trial. Stop before evaluation."""
     p=domain.Problem(FROZEN,"unused",revision=domain.R3)
     hardware.enable_motor_screen(p)
-    if mode=="r4":
+    if mode=="r5":
         r4.enable(p)
     for seed,arm,seq in histories(plan,rows):
         for trend in ([True,False] if mode=="prior" else [False]):
-            init=[r4.objective(t) for t in seq[:8]] if mode=="r4" else seq[:8]
+            init=[r4.objective(t) for t in seq[:8]] if mode=="r5" else seq[:8]
             with TemporaryDirectory() as tmp, redirect_stdout(sys.stderr):
                 state=policies.policy(p,arm,seed,init,Path(tmp)/"replay")
                 state.engine.optimizer.transport_prior=trend
                 pick=state.ask()
                 t=p.request(pick,"read-only",seed,arm,9)
                 q=pick["proposal"]
-                if mode=="r4":
+                if mode=="r5":
                     pred=q["prediction"]
                     pe,pr=pred["p_usable_energy"],pred["p_complete"]
-                    if not math.isclose(pe*pred["reach_factor"],pe if pr is None else min(pe,(pe+pr)/2.),
+                    if not math.isclose(pe*pred["reach_factor"],pred["p_energy_projected"],
                                         abs_tol=1.e-7):
                         raise ValueError("Reach correction mismatch")
             yield dict(seed=seed,arm=arm,analytic_trend=trend,stage=q["risk_stage"],
@@ -143,7 +171,7 @@ def paired_proposals(plan,rows,mode):
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument("folder",type=Path)
-    parser.add_argument("--mode",choices=("score","prior","r4"),default="score")
+    parser.add_argument("--mode",choices=("score","prior","r5"),default="score")
     args=parser.parse_args()
     torch.set_num_threads(1)
     torch.set_num_interop_threads(1)

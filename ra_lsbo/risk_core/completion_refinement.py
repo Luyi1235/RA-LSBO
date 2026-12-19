@@ -53,7 +53,10 @@ class RiskWeightedRefinement:
 
     def solver_probabilities(self, features):
         with torch.no_grad():
-            completion = self.completion.log_probability(features).exp().numpy()
+            # A conditional acquisition can return a likelihood ratio above one.
+            # Downstream probability consumers need the actual arrival probability.
+            arrival = getattr(self.completion, "log_arrival_probability", self.completion.log_probability)
+            completion = arrival(features).exp().numpy()
         return {**self.native.solver_probabilities(features), "success": completion}
 
     def score(self, features):

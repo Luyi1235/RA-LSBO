@@ -74,6 +74,9 @@ def validate(task,raw,audit,constraints,checks,*,isolate=False):
                     "Bad group power or drag")
     else:
         require(not phases,"Unexpected lift group")
+    if "installed_drag" in task:
+        from . import integration
+        integration.verify(task,phases)
     row["hardware"]=dict(phases=phases,drive_attempts=audit.get("drive_attempts",{}),sections=audit["realized_sections"],rotors=audit["rotor_centres_m"],
                          mass=task["installed"])
     return row
@@ -219,14 +222,15 @@ def smoke(p,points,arm,cold,tmp):
         pick=state.ask()
         if p.revision and arm in ARMS:
             q=pick["proposal"]
-            if arm!="no_risk_head" or getattr(p,"r4",False):
+            if arm!="no_risk_head" and not getattr(p,"r4",False):
                 require(q["engineering_energy_fit"]["cruise_axes"]==len(p.space.continuous),
                         "Missing additive cruise component")
             if getattr(p,"r4",False):
                 from . import r4
                 require(q["protocol"]==r4.PROTOCOL and q["performance_prior"]==r4.SPEC["performance_prior"]
-                        and len(q["engineering_energy_fit"]["cruise_subspace"])==3
-                        and q["engineering_energy_fit"]["dispatch_cap_Wh"]==45000.,"Wrong R4 settings")
+                        and q["engineering_energy_fit"]["axes"]==len(p.space.continuous)
+                        and q["engineering_energy_fit"]["mode"]=="verified_prefix_gp"
+                        and q["engineering_energy_fit"]["dispatch_cap_Wh"]==45000.,"Wrong R5 settings")
             elif p.revision==R3:
                 require(q.get("performance_prior")=="payload_over_observed_median_kWh","Missing trend")
                 if arm!="no_risk_head":

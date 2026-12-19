@@ -1,27 +1,27 @@
-"""R4 optimization protocol. The physical evaluator and the R3 design domain stay frozen."""
+"""Case B R5 protocol, preserving the R4 roster and utility for paired diagnostics."""
 import math
 import numpy as np
-from . import domain
+from . import domain, integration
 from .failures import VERSION as REJECTION_RULE
 from ra_lsbo.support_search import SEARCH
 
-PROTOCOL="case_b_r4"
+PROTOCOL="case_b_r5"
 SEARCH_RULE=dict(SEARCH, strategy="alternating_axial_escape_v2",axial_escape=True)
 CREDIT_CAP=.02
 SPEC=dict(version=PROTOCOL, performance_prior="native_learned_then_constant",
           failure_policy=REJECTION_RULE,
           duplicate_tolerance=float(np.sqrt(np.finfo(float).eps)),
-          cruise_subspace=['wing_area','aspect_ratio','payload_kg'], stall_output="V_times_sqrt_S", cold_inactive="constant",
+          cruise_subspace=[], installed_drag=integration.SPEC, stall_output="signed_margin", cold_inactive="constant",
           dispatch_event="observed_terminal_vs_verified_dispatch_stop",
-          acquisition="ordered_energy_reach_projection", calibration="past_logistic_intercepts_N01",
-          energy_weight="prequential_brier_mixture",
+          acquisition="conditional_pass_with_pooled_reach", calibration="past_logistic_intercepts_N01",
+          energy_model="verified_prefix_gp",reach_weight="prequential_brier_mixture",
           score="transport_utility", dual_credit_cap=CREDIT_CAP,
           credit_source="positive_current_vs_common_speed_ratio_v1",
           roster="balanced_screened_lhs", roster_stream=4, ablations=["partial_energy","risk_sharing","terminal_reach"])
 
 
 def enable(p):
-    domain.mass.require(p.case=="B" and p.revision==domain.R3,"R4 requires Case B R3 physics")
+    domain.mass.require(p.case=="B" and p.revision==domain.R3,"R5 requires Case B R3 physics")
     if not getattr(p,"r4",False):
         from ra_lsbo.budget import digest
         p.r4=True
@@ -90,8 +90,9 @@ def decision_fields(proposal):
     effects=end.get("effects",{})
     return dict(p_energy_projected=pred.get("p_energy_projected"),
                 p_reach_projected=pred.get("p_reach_projected"),
-                reach_factor=pred.get("reach_factor"),partial_weight=experts.get("partial_weight"),
-                partial_forecast=experts.get("partial"),exact_forecast=experts.get("exact"),
+                reach_factor=pred.get("reach_factor"),reach_weight=experts.get("reach_weight"),
+                energy_implied_reach=experts.get("implied_reach"),energy_base=experts.get("energy_base"),
+                verified_prefixes=(proposal.get("engineering_energy_fit") or {}).get("n_prefix"),
                 reach_flip=effects.get("completion",{}).get("strict_flip"),
                 stall_flip=effects.get("stall_speed",{}).get("strict_flip"))
 

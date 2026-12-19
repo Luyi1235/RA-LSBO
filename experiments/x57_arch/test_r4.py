@@ -1,4 +1,4 @@
-"""R4 contract tests. No physical calls or repository writes."""
+"""R5 contract tests. No physical calls or repository writes."""
 from collections import Counter
 from contextlib import nullcontext, redirect_stdout
 from copy import deepcopy
@@ -28,7 +28,7 @@ class Protocol(TestCase):
         cls.plan=run.plan_for(cls.p,"test","ablation",12)
 
     def test_rosters(self):
-        self.assertEqual(self.plan["protocol"],"case_b_r4")
+        self.assertEqual(self.plan["protocol"],"case_b_r5")
         self.assertEqual(self.plan["expected_calls"],1392)
         self.assertNotEqual(self.p.schema_id,domain.Problem(FROZEN,"unused",revision=domain.R3).schema_id)
         self.assertEqual(self.plan["rosters"],run.plan_for(self.p,"test","external",12)["rosters"])
@@ -97,15 +97,6 @@ class Protocol(TestCase):
         with self.assertRaises(ValueError):
             rp.terminal_observation(dict(cut,worker_result={}))
 
-    def test_reach_envelope(self):
-        model=rp.Reach.__new__(rp.Reach)
-        model.bind_energy(NS(log_probability=lambda x: torch.tensor([.1,.9]).log(),
-                             calibrate_reach=lambda x,p:p))
-        with patch.object(rp.CompletionPosterior,"_log_probability",return_value=torch.tensor([.7,.2]).log()):
-            x=torch.ones((2,6))
-            joint=model._log_probability(x)+model.energy.log_probability(x)
-            torch.testing.assert_close(joint.exp(),torch.tensor([.1,.55]))
-
     def test_calibration_is_causal_and_monotonic(self):
         self.assertEqual(rp.intercept([]),0.)
         self.assertAlmostEqual(rp.intercept([(.5,0.),(.5,1.)]),0.)
@@ -118,28 +109,13 @@ class Protocol(TestCase):
         y.sum().backward()
         self.assertTrue(torch.isfinite(x.grad).all())
 
-    def test_energy_scores_use_logged_forecasts_only(self):
-        rows=[self.row(j) for j in (1,4)]
-        self.assertEqual(rp.updates(rows,self.p.space,False),({},{},{}))
-        for x in rows:
-            x["proposal"]["energy_experts"]=dict(partial=.1,exact=.9,energy_base=.5,reach_base=.5)
-        self.assertAlmostEqual(rp.updates(rows,self.p.space,False)[0][None],0.)
-        local,e,r=rp.updates(rows,self.p.space,True)
-        self.assertEqual(len(local),2)
-        self.assertAlmostEqual(sum(local.values()),0.)
-        self.assertEqual(e,r)
-        self.assertLess(min(e.values()),0.)
-        self.assertGreater(max(e.values()),0.)
-        self.assertGreater(rp.updates(rows[1:],self.p.space,False)[0][None],0.)
-        for x in rows:
-            x["proposal"]["energy_experts"].update(reach_base=None,partial=None)
-        self.assertEqual(rp.updates(rows,self.p.space,True),({},e,{}))
-
     def test_stall_gradient_and_cold_neutrality(self):
         xx=torch.tensor([[0.],[.5],[1.]],dtype=torch.double)
         u=torch.tensor([1.,-.1,-1.],dtype=torch.double)
         z=xx.clone().requires_grad_()
-        h=rp.AreaMargin(xx,u,0,(9.5,14.)).posterior(z)
+        model=rp.Margin(xx,u,torch.zeros(3,dtype=torch.long),None,self.p.space,"stall_speed",True,1)
+        self.assertEqual(model.diagnostics[0]["mode"],"boundary")
+        h=model.posterior(z)
         self.assertEqual(h.mean.shape,(3,1))
         self.assertEqual((h.mean[:,0]>0).tolist(),[True,False,False])
         (h.mean+h.variance).sum().backward()

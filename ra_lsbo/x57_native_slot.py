@@ -31,8 +31,10 @@ def acquisition_parts(surrogate, features, analytical):
                 probabilities[name] = torch.special.ndtr(z).reshape(-1).tolist()
         if energy is not None:
             probabilities["usable_energy"] = energy.log_probability(features).exp().reshape(-1).tolist()
-        p_complete = (completion.log_probability(features).exp().reshape(-1).tolist()
-                      if completion is not None else [None] * n)
+        p_complete = [None] * n
+        if completion is not None:
+            arrival = getattr(completion, "log_arrival_probability", completion.log_probability)
+            p_complete = arrival(features).exp().reshape(-1).tolist()
         scores = surrogate.score(features).reshape(-1)
     return [{"log_expected_improvement": objective[i],
              "expected_improvement_normalized": None if objective[i] is None else float(np.exp(objective[i])),

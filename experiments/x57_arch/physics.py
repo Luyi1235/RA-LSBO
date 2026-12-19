@@ -7,7 +7,7 @@ import sys
 import traceback
 import numpy as np
 
-from . import hardware
+from . import hardware, integration
 from .domain import R3, R3_SPAN, R3_DIAMETER, DUAL, ASSUMPTIONS, installed, layout, mass, project, sizing, stations, stopped_area
 
 require=mass.require
@@ -137,7 +137,7 @@ def drive_row(prop,energy,cmd):
                 input_mean_W=float(np.mean(controller.inputs.power)))
 
 
-def apply_controls(seg,net,primary,aux,cmd,drag,attempts):
+def apply_controls(seg,net,primary,aux,cmd,drag,attempts,rate=0.):
     from problems.x57.dep_groups import add_stopped_drag, set_commands
     old=seg.process.iterate.unknowns.network
     def control(s):
@@ -161,6 +161,8 @@ def apply_controls(seg,net,primary,aux,cmd,drag,attempts):
     native=seg.process.iterate.conditions.aerodynamics
     def aero(s):
         native(s)
+        if rate:
+            integration.trim(s,rate)
         add_stopped_drag(s,drag)
     seg.process.iterate.conditions.aerodynamics=aero
 
@@ -195,7 +197,7 @@ def schedule(nexus,task,diagnostics,audit):
             jobs.append((seg,net,main,aux,cmd,drag))
         original(m)
         for args in jobs:
-            apply_controls(*args,audit["drive_attempts"])
+            apply_controls(*args,audit["drive_attempts"],rate=integration.fraction(task,args[0].tag))
     mission.process.initialize.energy=initialize
     diagnostics["propulsion_research"]["phase_policy"]="lift_on_DER_ICA_only"
     audit["drive_attempts"]={}
@@ -237,6 +239,8 @@ def schedule(nexus,task,diagnostics,audit):
         if "nacelle_probe" in task or "hardware_probe" in task:
             from .nacelle import observe
             audit["phases"][-1]["aero"]=observe(seg,task)
+        if "installed_drag" in task:
+            audit["phases"][-1]["installed_drag"]=integration.audit(seg,integration.fraction(task,seg.tag))
     for seg in mission.segments.values():
         seg.process.post_process["arch_group_check"]=check
 

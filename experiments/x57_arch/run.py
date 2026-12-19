@@ -7,7 +7,7 @@ sys.path.insert(0,str(ENTRY.parents[2]))
 from experiments.x57_case_b_formal import run as core
 from experiments.x57_arch import current_feedback, physics, analysis, recheck, allocation, cost, nacelle, current, hardware, survey, validation, atlas, exposure, refinement, liftmap, area_trade, r3_panel, r3_start
 from experiments.x57_arch.domain import Problem, LAYOUTS, ASSUMPTIONS, expected, roster, TC, R2, R3, paired_roster, stations
-from experiments.x57_arch import r4
+from experiments.x57_arch import r4, integration, r5_panel
 from experiments.x57_arch.policies import METHOD, ARMS, EXTERNAL, CRUISE_COMMON, validate, record, serve
 from experiments.x57_case_b_formal.results import table
 from experiments.x57_case_b_formal.model import SEEDS, INITIAL, NODES, END, require
@@ -117,7 +117,7 @@ def plan_for(p,code,stage,workers):
               seeds=SEEDS,arms=arms,initial=INITIAL,total_budget=END,checkpoints=NODES,
               expected_calls=len(SEEDS)*((INITIAL if stage=="ablation" else 0)+len(arms)*(END-INITIAL)),
               lsbo={f.name:sha256(f) for f in sorted((p.base/"lsbo").glob("*.py"))})
-    if p.case=="B" and stage in ("qualify","ablation","external",r3_panel.STAGE):
+    if p.case=="B" and stage in ("qualify","ablation","external",r3_panel.STAGE,r5_panel.STAGE):
         require(p.config["component_scaling"]["leading_edge_exposed_fraction"]==exposure.FRACTION
                 and p.config["simplified_powered_lift"]["reference_alpha_deg"]==8.,
                 "Unexpected Case B physics")
@@ -174,6 +174,15 @@ def plan_for(p,code,stage,workers):
         points=allocation.matrix(p,probes(p)[5])
         plan.update(seeds=[0],initial=0,total_budget=12,expected_calls=12,checkpoints=[12],
                     rosters={"0":dict(points=points)},allocation=allocation.SPEC)
+    elif stage==r5_panel.STAGE:
+        require(getattr(p,"r4",False),"Missing R5 protocol")
+        points,slots=r5_panel.build(p,core.HOME)
+        n=r5_panel.COUNT
+        plan.update(seeds=[0],initial=0,total_budget=n,expected_calls=n,checkpoints=[n],
+                    rosters={"0":dict(points=points)},roster_design="paired_dual_controls",
+                    slots=slots,panel=r5_panel.SPEC,direction="diagnostic",protocol=r4.PROTOCOL,study=r4.SPEC)
+        for unused in ("search","performance_prior","cruise_subspace"):
+            plan.pop(unused)
     elif stage==r3_panel.STAGE:
         points,slots,screen=r3_panel.build(p,core.HOME)
         n=r3_panel.COUNT
@@ -250,7 +259,14 @@ def request_for(p,plan,s,arm,i,pick):
             require(p.revision==R3 and s==0 and arm=="shared" and 1<=i<=r3_panel.COUNT
                     and task["point"]==plan["rosters"]["0"]["points"][i-1],"Unexpected panel task")
             task["r3_tail_diagnostic"]=True
-        return hardware.case_b_task(task)
+        if plan["stage"]==r5_panel.STAGE:
+            require(plan.get("protocol")==r4.PROTOCOL and plan["panel"]==r5_panel.SPEC
+                    and s==0 and arm=="shared" and 1<=i<=r5_panel.COUNT and
+                    task["point"]==plan["rosters"]["0"]["points"][i-1],"Unexpected paired request")
+        if plan.get("protocol")==r4.PROTOCOL:
+            require(plan["study"]==r4.SPEC,"Invalid installed-drag contract")
+        task=hardware.case_b_task(task)
+        return integration.attach(task) if plan.get("protocol")==r4.PROTOCOL else task
     if plan["stage"]=="allocation":
         task["allocation_probe"]=True
     elif plan["stage"] in ("atlas","refinement","liftmap","area",*exposure.STAGES):
@@ -281,9 +297,14 @@ def checked_record(plan, task, pick, receipt, raw, folder):
         row=current_feedback.apply(row)
         require(not row.get("diagnostic_only") and row["score"]==row["kg_per_kWh"],
                 "Case B feedback lost")
-        if plan.get("protocol")==r4.PROTOCOL:
+        if plan["stage"]==r5_panel.STAGE:
+            require(plan["panel"]==r5_panel.SPEC and task["installed_drag"]==integration.SPEC
+                    and plan["protocol"]==r4.PROTOCOL,"Missing drag treatment")
+            row.update(diagnostic_only=True,score=None)
+            row["feedback"]["optimization_loss"]=None
+        elif plan.get("protocol")==r4.PROTOCOL:
             require(plan["study"]==r4.SPEC and plan["stage"] in ("ablation","external"),
-                    "Wrong R4 scoring contract")
+                    "Wrong R5 scoring contract")
             row=r4.objective(row)
         if plan["stage"]==r3_panel.STAGE:
             require(task.get("r3_tail_diagnostic") is True,"Missing diagnostic marker")
@@ -481,17 +502,19 @@ class Campaign(core.Campaign):
                 [dict(call_id=r["call_id"],candidate_id=r["candidate_id"],
                       response_sha256=r["response_sha256"],violations=r["power_chain_failure"])
                  for r in rejected],sort_keys=True,indent=2,allow_nan=False)
-            files["reward_sensitivity.csv"]=r4.sensitivity(rows)
-            files["raw_discovery.csv"]=analysis.discovery(r4.raw_view(rows))
+            if self.stage!=r5_panel.STAGE:
+                files["reward_sensitivity.csv"]=r4.sensitivity(rows)
+                files["raw_discovery.csv"]=analysis.discovery(r4.raw_view(rows))
         if self.plan.get("revision") in (R2,R3):
             report.update(revision=self.p.revision)
-            if self.stage!=r3_panel.STAGE:
+            if self.stage not in (r3_panel.STAGE,r5_panel.STAGE):
                 files["discovery.csv"]=analysis.discovery(rows)
                 files["search.csv"]=analysis.search_steps(rows)
                 if self.plan.get("protocol")==r4.PROTOCOL:
                     for entry,row in zip(files["search.csv"],rows):
                         entry.update(r4.decision_fields(row["proposal"]),raw_kg_per_kWh=row["kg_per_kWh"],
                                      credit=row["reward"]["fraction"])
+                        entry["partial"]=entry["verified_prefixes"]
         if "low_speed" in self.plan:
             replayed=sum("replayed_from" in r for r in rows)
             report.update(evaluations=len(rows),replayed_calls=replayed,new_calls=len(rows)-replayed,
@@ -625,7 +648,7 @@ class Campaign(core.Campaign):
         entry=dict(seed=seed,arm=arm,candidate_id=task["candidate_id"],layout=x["discrete"]["prop_layout"],
                    payload_kg=task["payload_kg"],area=x["continuous"]["wing_area"],
                    mode=(q.get("support_search") or {}).get("mode"),risk_stage=q.get("risk_stage"),
-                   energy_mode=fit.get("mode"),partial=fit.get("partial_cruise"),
+                   energy_mode=fit.get("mode"),partial=fit.get("n_prefix",fit.get("partial_cruise")),
                    intervals=(fit.get("remaining") or {}).get("n_interval"),
                    p_energy=pred.get("p_usable_energy"),p_complete=pred.get("p_complete"))
         if self.plan.get("protocol")==r4.PROTOCOL:
@@ -712,7 +735,7 @@ class Campaign(core.Campaign):
             require(self.stage=="ablation" and self.plan.get("shared_start")==r3_start.SPEC
                     and all("/shared/" in key for key in self.done),"Not a fresh R3 shared start")
             r3_start.evidence(self.p,self.plan,core.HOME)
-        if self.stage not in (r3_panel.STAGE,"qualify","allocation","cost","nacelle","current","hardware","survey","validation","atlas","refinement","liftmap","area",*exposure.STAGES):
+        if self.stage not in (r3_panel.STAGE,r5_panel.STAGE,"qualify","allocation","cost","nacelle","current","hardware","survey","validation","atlas","refinement","liftmap","area",*exposure.STAGES):
             target=len(SEEDS)*((INITIAL if self.stage=="ablation" else 0)+len(self.arms)*(stop-INITIAL))
             self.total=max(target,self.before)
             print("Stage target",target,"through",stop,"of",END,flush=True)
@@ -725,7 +748,15 @@ class Campaign(core.Campaign):
             with locked(claim.parent/"worker.lock"):
                 require(all((claim.parent/n).exists() for n in ("mass.json","response.json")),
                         "Inspect interrupted worker, do not redispatch "+str(claim))
-        if self.stage==r3_panel.STAGE:
+        if self.stage==r5_panel.STAGE:
+            n=r5_panel.COUNT
+            self.jobs([(f"panel/{i}",self.independent,(0,str(i),self.init_point,0,i)) for i in range(1,n+1)])
+            if not self.blocked:
+                rows=[verified(self.out,self.p,self.plan,0,"shared",i) for i in range(1,n+1)]
+                report,files=r5_panel.summarize(self.plan,rows,core.HOME)
+                self.save(n,report,rows,files)
+                print("VERIFIED_R5_PANEL_ONLY",report["checks"],flush=True)
+        elif self.stage==r3_panel.STAGE:
             n=r3_panel.COUNT
             prior=r3_panel.archive("r3",core.HOME)
             self.jobs([(f"panel/{i}",self.init_point,(0,i)) for i in range(1,n+1)])
@@ -846,7 +877,7 @@ def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--workers",type=int,choices=range(1,13),default=12)
     parser.add_argument("--case",choices=("A","B"),default="B")
-    parser.add_argument("--stage",choices=(r3_panel.STAGE,"qualify","allocation","cost","nacelle","current","hardware","survey","validation","atlas","refinement","liftmap","area",*exposure.STAGES,"ablation","external"),default="qualify")
+    parser.add_argument("--stage",choices=(r3_panel.STAGE,r5_panel.STAGE,"qualify","allocation","cost","nacelle","current","hardware","survey","validation","atlas","refinement","liftmap","area",*exposure.STAGES,"ablation","external"),default="qualify")
     parser.add_argument("--until",type=int,choices=NODES,default=64)
     parser.add_argument("--prepare-only",action="store_true")
     parser.add_argument("--shared-only",action="store_true",
@@ -868,9 +899,9 @@ def main():
     out.mkdir(parents=True,exist_ok=True)
     print("X57",args.case,args.stage,code,out,flush=True)
     with locked(out/"coordinator.lock"):
-        revision=R3 if args.case=="B" and args.stage in ("ablation","qualify","external",r3_panel.STAGE) else None
+        revision=R3 if args.case=="B" and args.stage in ("ablation","qualify","external",r3_panel.STAGE,r5_panel.STAGE) else None
         p=Problem(base.PHYSICAL,out/"unused",args.case,revision=revision)
-        if args.case=="B" and args.stage in ("ablation","external") and not args.legacy_r3:
+        if args.case=="B" and args.stage in ("ablation","external",r5_panel.STAGE) and not args.legacy_r3:
             r4.enable(p)
         plan=plan_for(p,code,args.stage,args.workers)
         if "case_b_installation" in plan:
@@ -939,7 +970,7 @@ def main():
                     for s in SEEDS:
                         for i in range(1,INITIAL+1):
                             verified(root,p,plan,s,"shared",i)
-        elif args.stage not in (r3_panel.STAGE,"qualify","allocation","cost","nacelle","current","hardware","survey","validation","atlas","refinement","liftmap","area",*exposure.STAGES):
+        elif args.stage not in (r3_panel.STAGE,r5_panel.STAGE,"qualify","allocation","cost","nacelle","current","hardware","survey","validation","atlas","refinement","liftmap","area",*exposure.STAGES):
             name=out.name.replace("-"+args.stage+"-","-qualify-")
             gate=base.read(out.parent/name/(name+"-n12")/"report.json")
             require(gate["code"]==code and gate["qualified"] and gate["case"]==args.case
