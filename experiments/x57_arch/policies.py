@@ -157,7 +157,10 @@ def _policy(p,arm,seed,initial,folder):
 
 def policy(p,arm,seed,initial,folder):
     if getattr(p,"r4",False) and arm in ARMS:
-        from .r4_policy import Arm
+        if getattr(p,"joint_improvement",False):
+            from .r6_policy import Arm
+        else:
+            from .r4_policy import Arm
         from ra_lsbo.support_search import SupportSearch
         state=Arm(p,arm,seed,initial,folder)
         state.engine.optimizer.support_search=SupportSearch(state.engine.history,axial_escape=True)
@@ -231,6 +234,8 @@ def smoke(p,points,arm,cold,tmp):
                         and q["engineering_energy_fit"]["axes"]==len(p.space.continuous)
                         and q["engineering_energy_fit"]["mode"]=="verified_prefix_gp"
                         and q["engineering_energy_fit"]["dispatch_cap_Wh"]==45000.,"Wrong R5 settings")
+                if getattr(p,"joint_improvement",False):
+                    require((q["joint_forecast"] is None)==cold,"Wrong refinement stage")
             elif p.revision==R3:
                 require(q.get("performance_prior")=="payload_over_observed_median_kWh","Missing trend")
                 if arm!="no_risk_head":
@@ -259,7 +264,8 @@ def serve():
         if msg.get("protocol"):
             from . import r4
             require(msg["protocol"]==r4.PROTOCOL,"Unknown policy protocol")
-            r4.enable(p)
+            require(msg.get("joint") in (None,r4.JOINT),"Unknown refinement")
+            r4.enable(p,joint=msg.get("joint") is not None)
         if p.case=="B":
             from . import hardware
             hardware.enable_motor_screen(p)

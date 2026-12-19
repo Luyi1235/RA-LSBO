@@ -132,6 +132,8 @@ class RiskPolicy:
         normalized = (x-raw.offset)/raw.scale
         terms = dict(log_ei=raw.improvement(normalized),
                      completion=fitted.completion.log_probability(x).clamp_min(LOG_MIN_COMPLETION))
+        if hasattr(fitted, "correction"):
+            terms["joint_dependence"] = fitted.correction(x)
         self.record(stage, candidates, scores, x, normalized, e.energy, raw.required_constraints,
                     raw.constraints, terms, branches)
 
@@ -207,6 +209,8 @@ class RiskPolicy:
                 value = engineering_log_probability(x, energy, names, models, bounds)
                 if completion is not None:
                     value = value + completion._log_probability(torch.cat((x, tags), dim=-1))
+                if hasattr(self, "cold_log_novelty"):
+                    value = value + self.cold_log_novelty(x)
                 # With zero completed missions the masked arms can have only
                 # constant priors. SLSQP still needs a differentiable zero gradient.
                 return value if value.requires_grad else value + unit.sum()*0.

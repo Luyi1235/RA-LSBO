@@ -201,6 +201,9 @@ def plan_for(p,code,stage,workers):
             plan.update(shared_start=r3_start.SPEC,roster_design="matched_main_disks_plus_five")
             if getattr(p,"r4",False):
                 sample=r4.roster
+                if getattr(p,"joint_improvement",False):
+                    require(stage=="ablation","Joint refinement requires paired arms")
+                    plan["joint"]=r4.JOINT
                 plan.update(protocol=r4.PROTOCOL,study=r4.SPEC,search=r4.SEARCH_RULE,
                             roster_design=r4.SPEC["roster"],performance_prior=r4.SPEC["performance_prior"],
                             cruise_subspace=r4.SPEC["cruise_subspace"],units="transport_utility",raw_units="kg/kWh")
@@ -496,6 +499,8 @@ class Campaign(core.Campaign):
         report.update(code=self.plan["code"],new_calls=len(rows),peak=peak,case=self.p.case,stage=self.stage)
         if self.plan.get("protocol")==r4.PROTOCOL:
             report.update(protocol=r4.PROTOCOL,study=r4.SPEC,raw_unit="kg/kWh")
+            if "joint" in self.plan:
+                report["joint"]=self.plan["joint"]
             rejected=[r for r in rows if "power_chain_failure" in r]
             report["invalid_propulsion_power"]=len(rejected)
             files["power_rejections.json"]=json.dumps(
@@ -512,7 +517,8 @@ class Campaign(core.Campaign):
                 files["search.csv"]=analysis.search_steps(rows)
                 if self.plan.get("protocol")==r4.PROTOCOL:
                     for entry,row in zip(files["search.csv"],rows):
-                        entry.update(r4.decision_fields(row["proposal"]),raw_kg_per_kWh=row["kg_per_kWh"],
+                        entry.update(r4.decision_fields(row["proposal"],joint="joint" in self.plan),
+                                     raw_kg_per_kWh=row["kg_per_kWh"],
                                      credit=row["reward"]["fraction"])
                         entry["partial"]=entry["verified_prefixes"]
         if "low_speed" in self.plan:
@@ -625,7 +631,7 @@ class Campaign(core.Campaign):
 
     def options(self,s,a):
         return dict(arm=a,seed=s,schema_id=self.p.schema_id,case=self.p.case,physical=str(self.p.base),
-                    revision=self.p.revision,protocol=self.plan.get("protocol"))
+                    revision=self.p.revision,protocol=self.plan.get("protocol"),joint=self.plan.get("joint"))
 
     def check(self,a):
         s=SEEDS[0]
@@ -652,7 +658,7 @@ class Campaign(core.Campaign):
                    intervals=(fit.get("remaining") or {}).get("n_interval"),
                    p_energy=pred.get("p_usable_energy"),p_complete=pred.get("p_complete"))
         if self.plan.get("protocol")==r4.PROTOCOL:
-            entry.update(r4.decision_fields(q))
+            entry.update(r4.decision_fields(q,joint="joint" in self.plan))
         with self.guard:
             self.previews[seed,arm]=entry
 
@@ -883,6 +889,8 @@ def main():
     parser.add_argument("--shared-only",action="store_true",
                         help="Case B ablation: evaluate the shared starts and preview only")
     parser.add_argument("--legacy-r3",action="store_true",help="Legacy R3 ablations only, in an isolated study")
+    parser.add_argument("--r6-acquisition",action="store_true",dest="joint_improvement",
+                        help="R6 cold novelty and joint improvement with R5 physics")
     parser.add_argument("--no-push",action="store_true")
     parser.add_argument("--external-python",type=Path,default=core.EXE)
     args=parser.parse_args()
@@ -893,6 +901,9 @@ def main():
     require(not base.git("status","--porcelain","--untracked-files=no"),"Tracked changes")
     base.verify_base()
     out=core.HOME/"runs"/f"x57-arch-{args.case.lower()}-{args.stage}-{code[:10]}"
+    if args.joint_improvement:
+        require(args.case=="B" and args.stage=="ablation" and not args.legacy_r3,"Joint mode needs R5 ablation")
+        out=out.with_name(out.name+"-joint")
     if args.legacy_r3:
         require(args.case=="B" and args.stage in ("ablation","external"),"Legacy R3 only")
         out=out.with_name(out.name+"-legacy")
@@ -902,7 +913,7 @@ def main():
         revision=R3 if args.case=="B" and args.stage in ("ablation","qualify","external",r3_panel.STAGE,r5_panel.STAGE) else None
         p=Problem(base.PHYSICAL,out/"unused",args.case,revision=revision)
         if args.case=="B" and args.stage in ("ablation","external",r5_panel.STAGE) and not args.legacy_r3:
-            r4.enable(p)
+            r4.enable(p,joint=args.joint_improvement)
         plan=plan_for(p,code,args.stage,args.workers)
         if "case_b_installation" in plan:
             if not p.revision:
@@ -958,7 +969,7 @@ def main():
                 root=out.parent/name
                 start=base.read(root/(name+"-n8")/"report.json")
                 require(start["code"]==code and start["initial_only"] and start["instrumentation_ready"]
-                        and start.get("protocol")==plan.get("protocol")
+                        and start.get("protocol")==plan.get("protocol") and start.get("joint")==plan.get("joint")
                         and start["stage"]=="ablation" and start["revision"]==R3
                         and start["new_calls"]==48 and start["autonomous_evaluations"]==0
                         and start["panel_audit"]["panel_commit"]==r3_start.COMMIT,

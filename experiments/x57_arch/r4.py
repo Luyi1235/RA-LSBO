@@ -20,12 +20,22 @@ SPEC=dict(version=PROTOCOL, performance_prior="native_learned_then_constant",
           roster="balanced_screened_lhs", roster_stream=4, ablations=["partial_energy","risk_sharing","terminal_reach"])
 
 
-def enable(p):
+JOINT=dict(version="r6", acquisition="conditional_rank_feasible_improvement",
+           evidence="settled_warm_objective_and_pass", prior="uniform_minus_one_one",
+           cold="nearest_missing_terminal_margin_conditional_sd")
+
+
+def enable(p, *, joint=False):
     domain.mass.require(p.case=="B" and p.revision==domain.R3,"R5 requires Case B R3 physics")
     if not getattr(p,"r4",False):
         from ra_lsbo.budget import digest
         p.r4=True
         p.schema_id=digest([p.schema_id,SPEC,SEARCH_RULE])
+        p.contract_id=digest([p.contract_id,p.schema_id])
+    if joint and not getattr(p,"joint_improvement",False):
+        from ra_lsbo.budget import digest
+        p.joint_improvement=True
+        p.schema_id=digest([p.schema_id,JOINT])
         p.contract_id=digest([p.contract_id,p.schema_id])
 
 
@@ -81,14 +91,21 @@ def raw_view(rows):
     return [dict(r,score=r["kg_per_kWh"]) for r in rows]
 
 
-def decision_fields(proposal):
+def decision_fields(proposal, *, joint=False):
     """Keep raw forecasts distinct from acquisition inputs and fixed-pool diagnostics."""
     pred=proposal.get("prediction") or {}
     experts=proposal.get("energy_experts") or {}
     trace=proposal.get("risk_audit") or {}
     end=trace.get("cold") or trace.get("final") or {}
     effects=end.get("effects",{})
-    return dict(p_energy_projected=pred.get("p_energy_projected"),
+    extra={}
+    if joint or "joint_forecast" in proposal:
+        forecast=proposal.get("joint_forecast") or {}
+        extra={"joint_"+k:forecast.get(k) for k in ("theta","n","q","log_factor","mean","sd")}
+        extra["joint_flip"]=effects.get("joint_dependence",{}).get("strict_flip")
+        missing=effects.get("unresolved_novelty",{})
+        extra.update(unresolved_log_novelty=missing.get("log_value"),unresolved_flip=missing.get("strict_flip"))
+    return dict(**extra,p_energy_projected=pred.get("p_energy_projected"),
                 p_reach_projected=pred.get("p_reach_projected"),
                 reach_factor=pred.get("reach_factor"),reach_weight=experts.get("reach_weight"),
                 energy_implied_reach=experts.get("implied_reach"),energy_base=experts.get("energy_base"),

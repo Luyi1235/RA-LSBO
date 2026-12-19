@@ -239,8 +239,19 @@ def propose(native, history, arm, mixed_candidate_pool, risk_pool_size, *, fit_e
         if policy is not None and fit_energy:
             if info.get("completion_fallback") == "invalid_completion_posterior":
                 raise ValueError("Cannot audit an invalid completion posterior")
+            @torch.no_grad()
+            def cold_score(x, arrival, engineering):
+                terms = dict(completion=arrival)
+                total = arrival + engineering
+                if hasattr(policy, "cold_log_novelty"):
+                    extra = policy.cold_log_novelty(x).numpy()
+                    terms["unresolved_novelty"] = extra
+                    total = total + extra
+                return total, terms
+
+            scores, terms = cold_score(features, log_completion, log_engineering)
             policy.record("cold_raw", pool, scores, features, (features-bounds[0])/bounds[1],
-                          head, names, models, dict(completion=log_completion))
+                          head, names, models, terms)
             policy.expand_cold(native, pool, scores, rep, cold_posterior, head, names, models, bounds)
             if len(pool) > len(scores):
                 log_completion = (cold_posterior.log_probabilities(pool) if cold_posterior is not None
@@ -249,9 +260,9 @@ def propose(native, history, arm, mixed_candidate_pool, risk_pool_size, *, fit_e
                     features = rep.features(pool)
                     log_engineering = engineering_log_probability(features, head, names, models, bounds).numpy()
                     energy_probabilities = head.log_probability(features).exp().numpy()
-                scores = log_completion + log_engineering
+            scores, terms = cold_score(features, log_completion, log_engineering)
             policy.record("cold", pool, scores, features, (features-bounds[0])/bounds[1],
-                          head, names, models, dict(completion=log_completion))
+                          head, names, models, terms)
         index = max(range(len(pool)), key=lambda i: (scores[i], native.space.key(pool[i])))
         if final_audit is not None and fit_energy:
             final_audit(pool, scores, head, rep)
@@ -302,7 +313,7 @@ def propose(native, history, arm, mixed_candidate_pool, risk_pool_size, *, fit_e
                 surrogate.fit_diagnostics = {k: v for k, v in surrogate.fit_diagnostics.items()
                                              if k != "solver_discharge_domain"}
         state["risk_mode"] = "engineering_only" if completion_off else "risk_weighted_native_search"
-        ranking = RiskWeightedRefinement(surrogate, posterior)
+        ranking = getattr(policy, "refinement", RiskWeightedRefinement)(surrogate, posterior)
         return ranking
 
     point, native_info = native.propose(phase, refine_surrogate=weighted)
