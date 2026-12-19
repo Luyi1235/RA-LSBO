@@ -50,14 +50,15 @@ def load_panel(home):
 
 
 def evidence(p,plan,home):
-    """Recheck the independent panel under the formal 45 kWh observation rule.
+    """Verify original 45 kWh panel labels, then audit observability at the active budget.
 
     Exclude measurements after a would-be stop, including last-leg over-budget
     flights from the hardware check. This does not change their published outcomes.
     """
     rows=load_panel(home)
     require(plan["shared_start"]==SPEC and plan["revision"]==domain.R3 and
-            plan["dispatch_cap_Wh"]==DISPATCH_WH and plan["case"]=="B","Changed R3 protocol")
+            plan["dispatch_cap_Wh"]==p.dispatch_cap_Wh and plan["case"]=="B","Changed R3 protocol")
+    cap=plan["dispatch_cap_Wh"]
     require([r["evaluation"] for r in rows]==list(range(1,13)),"Missing panel rows")
     formal_ids={p.space.key(p.candidate_class(**x)) for v in plan["rosters"].values() for x in v["points"]}
     require(len(formal_ids)==SPEC["shared_only"] and not formal_ids.intersection(
@@ -82,7 +83,7 @@ def evidence(p,plan,home):
                     "Lost official grid")
             grids.append(dict(i=r["evaluation"],v40=by_grid[40],v48=by_grid[48],v56=by_grid[56],
                               sign_change=min(by_grid.values())<=31.4<max(by_grid.values())))
-        if terminal<=DISPATCH_WH and not first_crossing(m["mission_solver_segments"],DISPATCH_WH):
+        if terminal<=cap and not first_crossing(m["mission_solver_segments"],cap):
             usable_for_audit.append(r["evaluation"])
     low,high=rows[10:12]
     a,b=low["candidate"],high["candidate"]
@@ -108,7 +109,7 @@ def inspect_start(plan,rows,previews,audit):
         require([r["evaluation"] for r in group]==list(range(1,9)) and
                 [r["candidate"] for r in group]==plan["rosters"][str(s)]["points"] and
                 all(r["arm"]=="shared" and not r.get("diagnostic_only") and "replayed_from" not in r
-                    and r["dispatch_cap_Wh"]==DISPATCH_WH for r in group),"Contaminated initialization")
+                    and r["dispatch_cap_Wh"]==plan["dispatch_cap_Wh"] for r in group),"Contaminated initialization")
         counts={}
         for r in group:
             family=r["candidate"]["discrete"]["prop_layout"]

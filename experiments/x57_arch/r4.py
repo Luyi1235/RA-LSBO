@@ -6,6 +6,7 @@ from .failures import VERSION as REJECTION_RULE
 from ra_lsbo.support_search import SEARCH
 from ra_lsbo.risk_core.cbob import BETA
 from ra_lsbo.risk_core.objective import NOISE
+from ra_lsbo.x57_energy_stop import CAP_WH
 
 PROTOCOL="case_b_r5"
 SEARCH_RULE=dict(SEARCH, strategy="alternating_axial_escape_v2",axial_escape=True)
@@ -36,7 +37,7 @@ BOUNDARY=dict(version="r8", acquisition="grouped_bernoulli_variance",
               unsupported="unchanged")
 
 
-R9=dict(version="r9",performance_prior="constant_rms_matern52",noise_variance=NOISE,
+R9=dict(version="r9",dispatch_cap_Wh=CAP_WH,performance_prior="constant_rms_matern52",noise_variance=NOISE,
         acquisition="logistic_standardized_improvement",weights=BOUNDARY["version"],cold="unchanged")
 
 
@@ -48,6 +49,7 @@ def valid_study(plan):
     if "r9" not in plan:
         return plan["study"]==SPEC
     return (plan["r9"]==R9 and plan["study"]==study(True) and plan.get("boundary")==BOUNDARY
+            and plan.get("dispatch_cap_Wh")==R9["dispatch_cap_Wh"]==plan.get("battery_cap_Wh")
             and plan.get("performance_prior")==R9["performance_prior"] and plan["stage"]=="ablation"
             and "cbob" not in plan and "joint" not in plan)
 
@@ -81,6 +83,7 @@ def enable(p, *, joint=False, cbob=False, boundary=False, r9=False):
     if r9 and not getattr(p,"r9",False):
         from ra_lsbo.budget import digest
         p.r9=True
+        p.dispatch_cap_Wh=R9["dispatch_cap_Wh"]
         p.schema_id=digest([p.schema_id,R9])
         p.contract_id=digest([p.contract_id,p.schema_id])
 

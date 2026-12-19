@@ -4,7 +4,7 @@ param(
     [switch]$PrepareOnly,
     [switch]$SharedOnly,
     [switch]$RunAblation,
-    [ValidateRange(1,16)][int]$Workers = 16
+    [ValidateRange(1,12)][int]$Workers = 12
 )
 $ErrorActionPreference = 'Stop'
 if ($RunAblation -and ($SharedOnly -or $PrepareOnly)) { throw 'Conflicting modes' }
@@ -32,6 +32,7 @@ function Confirm-Archive([int]$node) {
     if (($remote -split '\s+')[0] -ne $receipt.sha) { throw "Archive mismatch $name" }
     $report = Read-StudyJson "$folder\report.json"
     if ($report.code -ne $ExpectedSha -or $report.case -ne 'B' -or $report.peak -gt $Workers -or
+        $report.r9.dispatch_cap_Wh -ne 47000 -or
         $report.r9.version -ne 'r9' -or $report.r9.acquisition -ne 'logistic_standardized_improvement' -or
         $report.boundary.version -ne 'r8' -or $report.boundary.acquisition -ne 'grouped_bernoulli_variance' -or
         $report.stage -ne 'ablation' -or $report.checkpoint -ne $node -or
@@ -92,7 +93,8 @@ try {
         $plan.study.dual_credit_cap -ne 0.02 -or
         $plan.study.failure_policy -ne 'case_b_point_rejection_v1' -or
         $plan.shared_start.commit -ne $resultSha -or $plan.shared_start.shared_only -ne 48 -or
-        $plan.dispatch_cap_Wh -ne 45000 -or $plan.low_speed.alpha_deg -ne 8 -or
+        $plan.dispatch_cap_Wh -ne 47000 -or $plan.battery_cap_Wh -ne 47000 -or
+        $plan.r9.dispatch_cap_Wh -ne 47000 -or $plan.low_speed.alpha_deg -ne 8 -or
         $plan.search.strategy -ne 'alternating_axial_escape_v2' -or
         $plan.case_b_installation.total_from -ne 'lift_total_N' -or
         $plan.r9.version -ne 'r9' -or $plan.r9.acquisition -ne 'logistic_standardized_improvement' -or

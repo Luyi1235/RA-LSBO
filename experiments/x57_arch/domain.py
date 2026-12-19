@@ -8,6 +8,7 @@ from experiments.x57_case_b_formal import model
 from experiments.x57_case_c_payload import mass
 from experiments.x57_case_c_payload.prepare import wing_model
 from ra_lsbo.budget import digest
+from ra_lsbo.x57_energy_stop import DISPATCH_WH
 
 TIP, DEP, DUAL = LAYOUTS = ("wingtip", "leading_edge_distributed", "tip_plus_lift")
 # Nominal t/c from the bundled section files. No independent free thickness credit.
@@ -187,6 +188,8 @@ def expected(physical,task):
 
 
 class Problem(model.Problem):
+    dispatch_cap_Wh = DISPATCH_WH
+
     def __init__(self,physical,work,case="B", *, revision=None):
         super().__init__(physical,work)
         from lsbo.space import DesignSpace
@@ -216,6 +219,7 @@ class Problem(model.Problem):
                     contract=self.contract_id,mode="arch_"+self.case,point=point,candidate=candidate,
                     payload_kg=p,precheck=check,config=self.config,installed=installed(point,self.config["geometry"],self.revision),
                     **({"study_revision":R3} if self.revision==R3 else {}),
+                    **({"dispatch_cap_Wh":self.dispatch_cap_Wh} if getattr(self,"r9",False) else {}),
                     stations=stations(point))
 
 

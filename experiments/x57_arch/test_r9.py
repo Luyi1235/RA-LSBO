@@ -1,14 +1,17 @@
 """R9 decision, gradient, information boundary and contract checks."""
 from types import SimpleNamespace as NS
 from unittest import TestCase
+from unittest.mock import patch
 
 import numpy as np
 import torch
 
 from experiments.x57_case_c_payload.prepare import FROZEN
+from experiments.x57_case_b_formal.check import synthetic
+from ra_lsbo.x57_energy_stop import dispatch_cap, verified_stop
 from ra_lsbo.risk_core.objective import NOISE, fit_objective, log_gain, rms_length
 from ra_lsbo.x57_residual import RiskPolicy
-from . import domain, r4, r4_policy, run
+from . import domain, r4, r4_policy, run, physics, policies, staged_energy
 from .bank_r5 import objective_utility
 
 
@@ -81,13 +84,57 @@ class Objective(TestCase):
         x[:,-3:]=torch.arange(15).reshape(5,3)**2
         np.testing.assert_allclose(before,objective_utility(x,*args))
 
-    def test_physical_requests_unchanged(self):
+    def test_dispatch_boundary_and_feedback(self):
+        p=domain.Problem(FROZEN,"unused",revision=domain.R3)
+        r4.enable(p,r9=True)
+        plan=run.plan_for(p,"test","ablation",12)
+        s=plan["seeds"][0]
+        pick=dict(candidate=plan["rosters"][str(s)]["points"][0],phase="initial",proposal={})
+        task=run.request_for(p,plan,s,"shared",1,pick)
+        worker=NS()
+        physics.dispatch_and_span(NS(design_constraints=None),worker,task)
+        seg=synthetic(task,True)["metrics"]["mission_solver_segments"]
+        bus=seg[-1]["electrical_summary"][0]
+        bus["minimum_terminal_power_W"]=0.
+        for wh in (45001.,46000.,47000.,47001.):
+            bus["terminal_energy_Wh"]=wh-42000.
+            cut=worker.first_crossing(seg)
+            if wh<=47000.:
+                self.assertIsNone(cut)
+            else:
+                self.assertEqual(cut["terminal_energy_lower_Wh"],wh)
+                self.assertEqual(cut["terminal_energy_cap_Wh"],47000.)
+        stopped=policies.fixture(p,s,"shared",4,pick,False)
+        self.assertEqual(verified_stop(stopped["worker_result"])["terminal_energy_cap_Wh"],47000.)
+        self.assertIsNone(stopped["score"])
+        self.assertAlmostEqual(sum(staged_energy.increments(stopped,True)),48000./47000.)
+        self.assertIsNone(staged_energy.increments(stopped,False))
+        for wh in (46000.,47000.,47001.):
+            raw=synthetic(task)
+            m=raw["metrics"]
+            scale=wh/m["terminal_energy_Wh"]
+            for segment in m["mission_solver_segments"]:
+                bus=segment["electrical_summary"][0]
+                for key in ("terminal_energy_Wh","minimum_terminal_power_W","maximum_terminal_power_W"):
+                    bus[key]*=scale
+            m["terminal_energy_Wh"]=wh
+            raw["constraints"]["usable_energy"]=wh/47000.-1.
+            with patch("experiments.x57_case_b_formal.check.synthetic",return_value=raw):
+                row=policies.fixture(p,s,"shared",1,pick,False)
+            self.assertIsNotNone(row["score"])
+            self.assertEqual(row["feedback"]["usable"],wh<=47000.)
+            self.assertAlmostEqual(sum(staged_energy.increments(row,True)),wh/47000.)
+
+    def test_physical_requests_except_dispatch(self):
         old,new=[domain.Problem(FROZEN,"unused",revision=domain.R3) for _ in range(2)]
         r4.enable(old,boundary=True)
         r4.enable(new,r9=True)
         a,b=[run.plan_for(p,"test","ablation",12) for p in (old,new)]
         self.assertEqual(set(b)-set(a),{"r9"})
-        self.assertEqual({k for k in a if a[k]!=b[k]},{"study","performance_prior","schema_id","contract"})
+        self.assertEqual({k for k in a if a[k]!=b[k]},
+                         {"study","performance_prior","schema_id","contract","dispatch_cap_Wh"})
+        self.assertEqual((a["dispatch_cap_Wh"],b["dispatch_cap_Wh"],b["battery_cap_Wh"]),(45000.,47000.,47000.))
+        self.assertFalse(r4.valid_study(dict(b,dispatch_cap_Wh=45000.)))
         self.assertTrue(r4.valid_study(a) and r4.valid_study(b))
         self.assertFalse(r4.valid_study(dict(b,study=a["study"])))
         self.assertFalse(r4.valid_study(dict(b,boundary=None)))
@@ -96,6 +143,8 @@ class Objective(TestCase):
                 req=[run.request_for(p,plan,seed,"shared",n,dict(candidate=c))
                      for p,plan in ((old,a),(new,b))]
                 self.assertNotEqual(req[0].pop("contract"),req[1].pop("contract"))
+                self.assertEqual(tuple(map(dispatch_cap,req)),(45000.,47000.))
+                self.assertEqual(req[1].pop("dispatch_cap_Wh"),47000.)
                 self.assertEqual(*req)
         self.assertEqual(r4.decision_fields({},boundary=True,r9=True),
                          r4.decision_fields(dict(boundary=r4.BOUNDARY,r9=r4.R9)))

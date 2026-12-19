@@ -5,17 +5,28 @@ import math
 from .risk_core.observations import finite
 
 CAP_WH = 47000.
-DISPATCH_WH = CAP_WH - 2000.
+DISPATCH_WH = CAP_WH - 2000.  # Historical Case B R3 budget, including archived panel labels.
+
+
+def acceptance_cap(task):
+    """R9 requests explicitly use the full battery budget. Preserve older task contracts."""
+    if "dispatch_cap_Wh" in task:
+        if (task.get("study_revision") != "case_b_r3" or task.get("mode") != "arch_B"
+                or task.get("r3_tail_diagnostic") or task["dispatch_cap_Wh"] != CAP_WH):
+            raise ValueError("Unexpected Case B dispatch override")
+        return CAP_WH
+    return DISPATCH_WH if task.get("study_revision") == "case_b_r3" else CAP_WH
 
 
 def dispatch_cap(task):
-    """Solver stop only. The R3 acceptance limit stays fixed, including diagnostics."""
+    """Only the historical tail diagnostic has a longer horizon than its acceptance limit."""
+    cap = acceptance_cap(task)
     if task.get("r3_tail_diagnostic") is True:
         if (task.get("study_revision")!="case_b_r3" or task.get("mode")!="arch_B"
                 or not task.get("key","").startswith("0/shared/")):
             raise ValueError("Diagnostic horizon outside isolated R3 panel")
         return CAP_WH
-    return DISPATCH_WH if task.get("study_revision") == "case_b_r3" else CAP_WH
+    return cap
 
 
 STATUS = "engineering_energy_stop"

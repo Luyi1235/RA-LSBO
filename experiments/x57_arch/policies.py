@@ -9,6 +9,7 @@ from experiments.x57_case_b_transport.run import validate as original
 from .physics import phase_command
 import math
 from ra_lsbo.budget import digest
+from ra_lsbo.x57_energy_stop import acceptance_cap
 
 require=mass.require
 METHOD="RA-LSBO"
@@ -24,7 +25,8 @@ def validate(task,raw,audit,constraints,checks,*,isolate=False):
     else:
         row=original(task,raw,audit,constraints,checks)
     if task.get("study_revision")==R3:
-        from ra_lsbo.x57_energy_stop import DISPATCH_WH, CAP_WH, first_crossing, dispatch_cap
+        from ra_lsbo.x57_energy_stop import CAP_WH, first_crossing, dispatch_cap
+        cap=acceptance_cap(task)
         m=raw["metrics"]
         f=row["feedback"]
         if f["completion"]:
@@ -34,8 +36,8 @@ def validate(task,raw,audit,constraints,checks,*,isolate=False):
             energy=m["terminal_energy_Wh"]
             require(math.isclose(energy/CAP_WH-1,f["constraints"]["usable_energy"],abs_tol=1e-9),
                     "Physical terminal constraint mismatch")
-            f["constraints"]["usable_energy"]=energy/DISPATCH_WH-1
-            if energy>DISPATCH_WH and not f.get("stall_quarantine"):
+            f["constraints"]["usable_energy"]=energy/cap-1
+            if energy>cap and not f.get("stall_quarantine"):
                 f.update(usable=False,outcome="completed_constraint_violation")
             row.update(outcome=f["outcome"],usable=f["usable"])
     d=task["point"]["discrete"]
@@ -92,13 +94,13 @@ def record(task,proposal,receipt,raw,folder):
     if "power_chain_failure" in receipt:
         row["power_chain_failure"]=receipt["power_chain_failure"]
     if task.get("study_revision")==R3:
-        from ra_lsbo.x57_energy_stop import DISPATCH_WH
-        row.update(dispatch_cap_Wh=DISPATCH_WH)
+        cap=acceptance_cap(task)
+        row.update(dispatch_cap_Wh=cap)
         if row["feedback"]["completion"]:
             # Raw native result stays on disk. The learning view consistently
             # uses dispatch energy, including the Current stall recheck.
             g=row["feedback"]["constraints"]["usable_energy"]
-            require(math.isclose(g,raw["metrics"]["terminal_energy_Wh"]/DISPATCH_WH-1,abs_tol=1e-10),
+            require(math.isclose(g,raw["metrics"]["terminal_energy_Wh"]/cap-1,abs_tol=1e-10),
                     "Lost dispatch margin")
             row["worker_result"]=dict(raw,constraints=dict(raw["constraints"],usable_energy=g),
                                       status="constraint_violation" if g>0 else raw["status"])
@@ -233,7 +235,7 @@ def smoke(p,points,arm,cold,tmp):
                 require(q["protocol"]==r4.PROTOCOL and q["performance_prior"]==r4.study(getattr(p,"r9",False))["performance_prior"]
                         and q["engineering_energy_fit"]["axes"]==len(p.space.continuous)
                         and q["engineering_energy_fit"]["mode"]=="verified_prefix_gp"
-                        and q["engineering_energy_fit"]["dispatch_cap_Wh"]==45000.,"Wrong R5 settings")
+                        and q["engineering_energy_fit"]["dispatch_cap_Wh"]==p.dispatch_cap_Wh,"Wrong R5 settings")
                 if getattr(p,"r9",False):
                     require(q.get("r9")==r4.R9 and not q["performance_gp_use_learned_mean"]
                             and (r4.decision_fields(q)["objective_log_shift"] is None)==cold,"Wrong R9 objective")
@@ -251,7 +253,7 @@ def smoke(p,points,arm,cold,tmp):
                 require(q.get("performance_prior")=="payload_over_observed_median_kWh","Missing trend")
                 if arm!="no_risk_head":
                     fit=q["engineering_energy_fit"]
-                    require(len(fit["cruise_subspace"])==3 and fit["dispatch_cap_Wh"]==45000.,
+                    require(len(fit["cruise_subspace"])==3 and fit["dispatch_cap_Wh"]==p.dispatch_cap_Wh,
                             "Wrong response geometry or cap")
             if not cold and pos==10:
                 require(q["support_search"]["mode"]=="bounded","Recovery smoke check failed")

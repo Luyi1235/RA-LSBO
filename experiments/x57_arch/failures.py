@@ -6,7 +6,7 @@ import numpy as np
 
 from ra_lsbo.budget import digest
 from ra_lsbo.x57_cold_feedback import normalize
-from ra_lsbo.x57_energy_stop import MISSION_SEGMENTS, prefix_energy, first_crossing, DISPATCH_WH
+from ra_lsbo.x57_energy_stop import MISSION_SEGMENTS, prefix_energy, first_crossing, dispatch_cap
 from experiments.x57_case_c_payload.mass import require
 
 VERSION="case_b_point_rejection_v1"
@@ -72,7 +72,7 @@ def power_receipt(task,raw,audit,required,checks):
             "Unverified propulsion rejection")
     segments=m["mission_solver_segments"]
     _,prefix=prefix_energy(segments)
-    require(len(prefix)==len(segments)==len(MISSION_SEGMENTS) and not first_crossing(segments,DISPATCH_WH),
+    require(len(prefix)==len(segments)==len(MISSION_SEGMENTS) and not first_crossing(segments,dispatch_cap(task)),
             "Missing, invalid, or late mission evidence")
     mass=audit["mass"]
     require(all(math.isclose(mass[k],v,rel_tol=0.,abs_tol=1.e-6) for k,v in checks[task["mode"]].items())

@@ -26,7 +26,7 @@ import json
 import uuid
 
 base=core.base
-MAX_WORKERS=16  # Concurrent jobs. Each worker keeps its numerical libraries single-threaded.
+MAX_WORKERS=12  # Concurrent jobs. Each worker keeps its numerical libraries single-threaded.
 if __name__=="__main__" and sys.argv[1:2]==["--worker"]:
     def setup(request,audit):
         physics.install(request,audit)
@@ -133,10 +133,10 @@ def plan_for(p,code,stage,workers):
                         search=SEARCH, roster_design="matched_thrust" if stage=="qualify" else "one_matched_triad_plus_five")
             hardware.enable_motor_screen(p)
             if p.revision==R3:
-                from ra_lsbo.x57_energy_stop import DISPATCH_WH, CAP_WH
+                from ra_lsbo.x57_energy_stop import CAP_WH
                 from experiments.x57_arch.domain import R3_SPAN
                 plan.update(cruise_subspace=CRUISE_COMMON,performance_prior="payload_over_observed_median_kWh",
-                            dispatch_cap_Wh=DISPATCH_WH, battery_cap_Wh=CAP_WH, min_span_m=R3_SPAN,
+                            dispatch_cap_Wh=p.dispatch_cap_Wh, battery_cap_Wh=CAP_WH, min_span_m=R3_SPAN,
                             roster_design="matched_reference_and_full_load" if stage=="qualify" else "matched_mid_high_independent")
     if stage=="ablation":
         plan["method_labels"]=dict(zip(ARMS,(METHOD,"A1","A2","A3")))
@@ -278,6 +278,8 @@ def request_for(p,plan,s,arm,i,pick):
                     task["point"]==plan["rosters"]["0"]["points"][i-1],"Unexpected paired request")
         if plan.get("protocol")==r4.PROTOCOL:
             require(r4.valid_study(plan) and ("r9" in plan)==getattr(p,"r9",False),"Invalid R5 contract")
+            if "r9" in plan:
+                require(task.get("dispatch_cap_Wh")==plan["dispatch_cap_Wh"],"R9 dispatch mismatch")
         task=hardware.case_b_task(task)
         return integration.attach(task) if plan.get("protocol")==r4.PROTOCOL else task
     if plan["stage"]=="allocation":
@@ -316,7 +318,8 @@ def checked_record(plan, task, pick, receipt, raw, folder):
             row.update(diagnostic_only=True,score=None)
             row["feedback"]["optimization_loss"]=None
         elif plan.get("protocol")==r4.PROTOCOL:
-            require(r4.valid_study(plan) and plan["stage"] in ("ablation","external"),
+            require(r4.valid_study(plan) and plan["stage"] in ("ablation","external")
+                    and row["dispatch_cap_Wh"]==plan["dispatch_cap_Wh"],
                     "Wrong R5 scoring contract")
             row=r4.objective(row)
         if plan["stage"]==r3_panel.STAGE:

@@ -4,7 +4,7 @@ import math
 import torch
 from experiments.x57_case_b_sharing.adapter import BranchMap
 from ra_lsbo.risk_core.staged import PrefixGP, calibration, shifted, fuse
-from ra_lsbo.x57_energy_stop import DISPATCH_WH, MISSION_SEGMENTS, STATUS, prefix_energy, verified_stop
+from ra_lsbo.x57_energy_stop import CAP_WH, DISPATCH_WH, MISSION_SEGMENTS, STATUS, prefix_energy, verified_stop
 from ra_lsbo.x57_cold_risk import _kernel
 from ra_lsbo.x57_cold_sampling import risk_coordinates
 from ra_lsbo.x57_response_energy import evidence
@@ -12,26 +12,30 @@ from .policies import ARMS, require
 
 
 def increments(row,partial):
+    cap=row.get("dispatch_cap_Wh")
+    require(cap in (DISPATCH_WH,CAP_WH),"Wrong dispatch limit")
     f=row["feedback"]
     if f["completion"] is not True:
         if not partial or f["outcome"]!=STATUS:
             return None
         cut=verified_stop(row["worker_result"])
-        require(cut and cut["terminal_energy_cap_Wh"]==DISPATCH_WH,"Unaudited crossing")
-    require(row.get("dispatch_cap_Wh")==DISPATCH_WH,"Wrong dispatch limit")
+        require(cut and cut["terminal_energy_cap_Wh"]==cap,"Unaudited crossing")
     metrics=row["worker_result"]["metrics"]
     if f["completion"] is True:
         require(evidence(row)[0].kind=="exact","Terminal budget mismatch")
     elif (metrics.get("mission_profile") or {}).get("cruise_distance_nmi")!=47.5:
         return None
     _,prefix=prefix_energy(metrics["mission_solver_segments"])
-    return [s["terminal_energy_Wh"]/DISPATCH_WH for s in prefix]
+    return [s["terminal_energy_Wh"]/cap for s in prefix]
 
 
 class Energy:
     """One likelihood for complete and partial runs. No hand-selected coordinates."""
     def __init__(self,rep,candidates,history,seed,bounds,arm):
         require(len(history)==len(candidates),"Mismatched design history")
+        caps={r.get("dispatch_cap_Wh") for r in history}
+        require(len(caps)==1 and caps.issubset({DISPATCH_WH,CAP_WH}),"Mixed or missing dispatch budgets")
+        self.cap=caps.pop()
         self.branch_only=local=arm==ARMS[2]
         self.partial=arm!=ARMS[1]
         self.off=arm==ARMS[3]
@@ -118,7 +122,7 @@ class Energy:
         return joint,pooled,energy,reach
 
     def audit(self):
-        return dict(mode="verified_prefix_gp",dispatch_cap_Wh=DISPATCH_WH,axes=self.axes,
+        return dict(mode="verified_prefix_gp",dispatch_cap_Wh=self.cap,axes=self.axes,
                     branch_only=self.branch_only,complete_only=not self.partial,
                     n_complete=sum(v.n_complete for v in self.models.values()),
                     n_prefix=sum(v.n_prefix for v in self.models.values()))

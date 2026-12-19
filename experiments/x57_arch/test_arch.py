@@ -33,18 +33,18 @@ class Study(TestCase):
 
     def test_worker_limit(self):
         args=["--case","B","--stage","ablation","--r9"]
-        self.assertEqual(parse_args(args).workers,16)
-        for n in (1,12,16):
+        self.assertEqual(parse_args(args).workers,12)
+        for n in (1,8,12):
             self.assertEqual(parse_args(args+["--workers",str(n)]).workers,n)
-        for n in (0,17):
+        for n in (0,13,16):
             with patch("sys.stderr"), self.assertRaises(SystemExit) as err:
                 parse_args(args+["--workers",str(n)])
             self.assertEqual(err.exception.code,2)
 
     def test_balance(self):
         from collections import Counter
-        plan=plan_for(self.p,"code","ablation",16)
-        self.assertEqual(plan["workers"],16)
+        plan=plan_for(self.p,"code","ablation",12)
+        self.assertEqual(plan["workers"],12)
         self.assertEqual(plan["expected_calls"],1392)
         counter=Counter()
         for info in plan["rosters"].values():
