@@ -147,6 +147,12 @@ def _policy(p,arm,seed,initial,folder):
 
 
 def policy(p,arm,seed,initial,folder):
+    if getattr(p,"r4",False) and arm in ARMS:
+        from .r4_policy import Arm
+        from ra_lsbo.support_search import SupportSearch
+        state=Arm(p,arm,seed,initial,folder)
+        state.engine.optimizer.support_search=SupportSearch(state.engine.history,axial_escape=True)
+        return state
     state=_policy(p,arm,seed,initial,folder)
     if p.revision and arm in ARMS:
         from ra_lsbo.support_search import SupportSearch
@@ -207,10 +213,15 @@ def smoke(p,points,arm,cold,tmp):
         pick=state.ask()
         if p.revision and arm in ARMS:
             q=pick["proposal"]
-            if arm!="no_risk_head":
+            if arm!="no_risk_head" or getattr(p,"r4",False):
                 require(q["engineering_energy_fit"]["cruise_axes"]==len(p.space.continuous),
                         "Missing additive cruise component")
-            if p.revision==R3:
+            if getattr(p,"r4",False):
+                from . import r4
+                require(q["protocol"]==r4.PROTOCOL and q["performance_prior"]==r4.SPEC["performance_prior"]
+                        and len(q["engineering_energy_fit"]["cruise_subspace"])==3
+                        and q["engineering_energy_fit"]["dispatch_cap_Wh"]==45000.,"Wrong R4 settings")
+            elif p.revision==R3:
                 require(q.get("performance_prior")=="payload_over_observed_median_kWh","Missing trend")
                 if arm!="no_risk_head":
                     fit=q["engineering_energy_fit"]
@@ -235,6 +246,10 @@ def serve():
             torch.set_num_threads(1)
             torch.set_num_interop_threads(1)
         p=Problem(msg["physical"],Path(tmp)/"unused",msg["case"],revision=msg.get("revision"))
+        if msg.get("protocol"):
+            from . import r4
+            require(msg["protocol"]==r4.PROTOCOL,"Unknown policy protocol")
+            r4.enable(p)
         if p.case=="B":
             from . import hardware
             hardware.enable_motor_screen(p)

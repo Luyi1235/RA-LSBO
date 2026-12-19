@@ -152,8 +152,9 @@ def propose(native, history, arm, mixed_candidate_pool, risk_pool_size, *, fit_e
     stage = "performance" if usable_designs and exact_objectives >= 3 else "completion"
     policy = getattr(native, "risk_policy", None)
     completion_off = getattr(policy, "completion_off", False)
+    observe = getattr(policy, "completion_observation", risk_observation)
     evidence = [] if completion_off else [(obs.candidate, value) for obs, row in zip(native.observations, history)
-                if (value := risk_observation(row, arm == "structured_interval")) is not None]
+                if (value := observe(row, arm == "structured_interval")) is not None]
     info = {"risk_stage": stage, "risk_training_rows": len(evidence),
             "usable_designs": usable_designs, "exact_objectives": exact_objectives,
             "n_finite_information_rows": sum(
@@ -162,8 +163,9 @@ def propose(native, history, arm, mixed_candidate_pool, risk_pool_size, *, fit_e
 
     def fit(rep):
         candidates, values = zip(*evidence)
-        return CompletionPosterior(rep, candidates, values, native.settings.seed,
-                                   branch_only=getattr(policy, "branch_only", False))
+        factory = getattr(policy, "completion_factory", CompletionPosterior)
+        return factory(rep, candidates, values, native.settings.seed,
+                       branch_only=getattr(policy, "branch_only", False))
 
     def fallback(reason):
         point, native_info = native.propose(phase)
@@ -217,6 +219,9 @@ def propose(native, history, arm, mixed_candidate_pool, risk_pool_size, *, fit_e
             try:
                 bounds = feature_bounds(rep)
                 head = fit_energy(rep, bounds)
+                if hasattr(cold_posterior, "bind_energy"):
+                    cold_posterior.bind_energy(head)
+                    log_completion = cold_posterior.log_probabilities(pool)
                 names, models = fit_cold_constraints(native, rep, bounds)
                 if policy is not None:
                     policy.apply(native, rep, bounds, models)
@@ -278,6 +283,8 @@ def propose(native, history, arm, mixed_candidate_pool, risk_pool_size, *, fit_e
             return surrogate
         try:
             posterior = policy.neutral if completion_off else fit(rep)
+            if hasattr(posterior, "bind_energy"):
+                posterior.bind_energy(surrogate.energy)
         except RISK_ERRORS:
             state.update(risk_mode="native_fallback", risk_fallback="invalid_completion_posterior")
             return surrogate

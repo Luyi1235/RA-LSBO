@@ -7,6 +7,7 @@ sys.path.insert(0,str(ENTRY.parents[2]))
 from experiments.x57_case_b_formal import run as core
 from experiments.x57_arch import current_feedback, physics, analysis, recheck, allocation, cost, nacelle, current, hardware, survey, validation, atlas, exposure, refinement, liftmap, area_trade, r3_panel, r3_start
 from experiments.x57_arch.domain import Problem, LAYOUTS, ASSUMPTIONS, expected, roster, TC, R2, R3, paired_roster, stations
+from experiments.x57_arch import r4
 from experiments.x57_arch.policies import METHOD, ARMS, EXTERNAL, CRUISE_COMMON, validate, record, serve
 from experiments.x57_case_b_formal.results import table
 from experiments.x57_case_b_formal.model import SEEDS, INITIAL, NODES, END, require
@@ -186,6 +187,11 @@ def plan_for(p,code,stage,workers):
         if p.revision==R3 and stage in ("ablation","external"):
             sample=r3_start.roster
             plan.update(shared_start=r3_start.SPEC,roster_design="matched_main_disks_plus_five")
+            if getattr(p,"r4",False):
+                sample=r4.roster
+                plan.update(protocol=r4.PROTOCOL,study=r4.SPEC,search=r4.SEARCH_RULE,
+                            roster_design=r4.SPEC["roster"],performance_prior=r4.SPEC["performance_prior"],
+                            cruise_subspace=r4.SPEC["cruise_subspace"],units="transport_utility",raw_units="kg/kWh")
         plan.update(rosters={str(s):dict(points=sample(p,s,i)) for i,s in enumerate(SEEDS)})
     for s,data in plan["rosters"].items():
         keys=[p.request(dict(candidate=c),code,int(s),"shared",i)["candidate_id"]
@@ -272,6 +278,10 @@ def checked_record(plan, task, pick, receipt, raw, folder):
         row=current_feedback.apply(row)
         require(not row.get("diagnostic_only") and row["score"]==row["kg_per_kWh"],
                 "Case B feedback lost")
+        if plan.get("protocol")==r4.PROTOCOL:
+            require(plan["study"]==r4.SPEC and plan["stage"] in ("ablation","external"),
+                    "Wrong R4 scoring contract")
+            row=r4.objective(row)
         if plan["stage"]==r3_panel.STAGE:
             require(task.get("r3_tail_diagnostic") is True,"Missing diagnostic marker")
             row.update(diagnostic_only=True,score=None)
@@ -411,11 +421,19 @@ class Campaign(core.Campaign):
         require(0<peak<=self.plan["workers"] and active==0 and len({r["call_id"] for r in rows})==len(rows),
                 "Accounting mismatch")
         report.update(code=self.plan["code"],new_calls=len(rows),peak=peak,case=self.p.case,stage=self.stage)
+        if self.plan.get("protocol")==r4.PROTOCOL:
+            report.update(protocol=r4.PROTOCOL,study=r4.SPEC,raw_unit="kg/kWh")
+            files["reward_sensitivity.csv"]=r4.sensitivity(rows)
+            files["raw_discovery.csv"]=analysis.discovery(r4.raw_view(rows))
         if self.plan.get("revision") in (R2,R3):
             report.update(revision=self.p.revision)
             if self.stage!=r3_panel.STAGE:
                 files["discovery.csv"]=analysis.discovery(rows)
                 files["search.csv"]=analysis.search_steps(rows)
+                if self.plan.get("protocol")==r4.PROTOCOL:
+                    for entry,row in zip(files["search.csv"],rows):
+                        entry.update(r4.decision_fields(row["proposal"]),raw_kg_per_kWh=row["kg_per_kWh"],
+                                     credit=row["reward"]["fraction"])
         if "low_speed" in self.plan:
             replayed=sum("replayed_from" in r for r in rows)
             report.update(evaluations=len(rows),replayed_calls=replayed,new_calls=len(rows)-replayed,
@@ -517,7 +535,7 @@ class Campaign(core.Campaign):
 
     def options(self,s,a):
         return dict(arm=a,seed=s,schema_id=self.p.schema_id,case=self.p.case,physical=str(self.p.base),
-                    revision=self.p.revision)
+                    revision=self.p.revision,protocol=self.plan.get("protocol"))
 
     def check(self,a):
         s=SEEDS[0]
@@ -543,6 +561,8 @@ class Campaign(core.Campaign):
                    energy_mode=fit.get("mode"),partial=fit.get("partial_cruise"),
                    intervals=(fit.get("remaining") or {}).get("n_interval"),
                    p_energy=pred.get("p_usable_energy"),p_complete=pred.get("p_complete"))
+        if self.plan.get("protocol")==r4.PROTOCOL:
+            entry.update(r4.decision_fields(q))
         with self.guard:
             self.previews[seed,arm]=entry
 
@@ -560,6 +580,8 @@ class Campaign(core.Campaign):
     def export(self,n):
         rows=[]
         stats=[]
+        raw_stats=[]
+        adjusted=self.plan.get("protocol")==r4.PROTOCOL
         dist=[]
         branches=[]
         traces=[]
@@ -579,6 +601,8 @@ class Campaign(core.Campaign):
                     if k<=n:
                         report,fields=analysis.summary(self.p,history[:k],s,a)
                         stats.append(report)
+                        if adjusted:
+                            raw_stats.append(analysis.summary(self.p,r4.raw_view(history[:k]),s,a)[0])
                         dist.extend(fields)
                 branches.extend(analysis.branch_summary(self.p,history))
                 for j,r in enumerate(history):
@@ -598,8 +622,12 @@ class Campaign(core.Campaign):
         paired=analysis.pairs(stats,self.p.case)
         files.update({"checkpoints.csv":stats,"paired.csv":paired,"boundary.csv":dist,
                       "branches.csv":branches,"trajectories.csv":traces})
+        if adjusted:
+            files["raw_checkpoints.csv"]=raw_stats
+            files["raw_paired.csv"]=analysis.pairs(raw_stats,self.p.case)
         if self.stage=="ablation" and "shared_start" in self.plan:
-            timing=r3_start.speed(rows,n)
+            # The pre-existing reference and speed field names describe physical efficiency.
+            timing=r3_start.speed(r4.raw_view(rows) if adjusted else rows,n)
             files["speed.json"]=json.dumps(timing,allow_nan=False,indent=2,sort_keys=True)
         self.save(n,dict(checkpoint=n,summary=stats,paired=paired,
                          ra_lsbo_source=self.comparison.name,unit=self.plan["units"]),rows,files)
@@ -736,6 +764,7 @@ def main():
     parser.add_argument("--prepare-only",action="store_true")
     parser.add_argument("--shared-only",action="store_true",
                         help="Case B ablation: evaluate the shared starts and preview only")
+    parser.add_argument("--legacy-r3",action="store_true",help="Legacy R3 ablations only, in an isolated study")
     parser.add_argument("--no-push",action="store_true")
     parser.add_argument("--external-python",type=Path,default=core.EXE)
     args=parser.parse_args()
@@ -746,11 +775,16 @@ def main():
     require(not base.git("status","--porcelain","--untracked-files=no"),"Tracked changes")
     base.verify_base()
     out=core.HOME/"runs"/f"x57-arch-{args.case.lower()}-{args.stage}-{code[:10]}"
+    if args.legacy_r3:
+        require(args.case=="B" and args.stage in ("ablation","external"),"Legacy R3 only")
+        out=out.with_name(out.name+"-legacy")
     out.mkdir(parents=True,exist_ok=True)
     print("X57",args.case,args.stage,code,out,flush=True)
     with locked(out/"coordinator.lock"):
         revision=R3 if args.case=="B" and args.stage in ("ablation","qualify","external",r3_panel.STAGE) else None
         p=Problem(base.PHYSICAL,out/"unused",args.case,revision=revision)
+        if args.case=="B" and args.stage in ("ablation","external") and not args.legacy_r3:
+            r4.enable(p)
         plan=plan_for(p,code,args.stage,args.workers)
         if "case_b_installation" in plan:
             if not p.revision:
@@ -806,6 +840,7 @@ def main():
                 root=out.parent/name
                 start=base.read(root/(name+"-n8")/"report.json")
                 require(start["code"]==code and start["initial_only"] and start["instrumentation_ready"]
+                        and start.get("protocol")==plan.get("protocol")
                         and start["stage"]=="ablation" and start["revision"]==R3
                         and start["new_calls"]==48 and start["autonomous_evaluations"]==0
                         and start["panel_audit"]["panel_commit"]==r3_start.COMMIT,

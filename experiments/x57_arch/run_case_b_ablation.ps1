@@ -1,4 +1,4 @@
-# R3 matched main disks. Default: 48 budgeted shared evaluations, no BO flights.
+# R4 ablations on the R3 physical domain. Default: 48 budgeted shared evaluations, no BO flights.
 param(
     [Parameter(Mandatory=$true)][ValidatePattern('^[0-9a-f]{40}$')][string]$ExpectedSha,
     [switch]$PrepareOnly,
@@ -32,7 +32,7 @@ function Confirm-Archive([int]$node) {
     $report = Read-StudyJson "$folder\report.json"
     if ($report.code -ne $ExpectedSha -or $report.case -ne 'B' -or $report.peak -gt 12 -or
         $report.stage -ne 'ablation' -or $report.checkpoint -ne $node -or
-        $report.revision -ne 'case_b_r3' -or $report.replayed_calls -ne 0 -or
+        $report.protocol -ne 'case_b_r4' -or $report.revision -ne 'case_b_r3' -or $report.replayed_calls -ne 0 -or
         $report.low_speed.dual -ne 'current' -or $report.new_calls -ne $expected[$node] -or
         $report.evaluations -ne $expected[$node]) { throw "Wrong archive $name" }
     if ($node -eq 8) {
@@ -77,16 +77,18 @@ try {
     }
     git fetch --no-tags origin "results/$panel" results/x57-arch-b-qualify-3c5895e559-n12 results/x57-arch-b-breadth-6ffb782956-n72
     if ($LASTEXITCODE) { throw 'Missing test or audit data' }
-    & $py -B -m unittest experiments.x57_arch.test_arch experiments.x57_arch.test_case_b experiments.x57_arch.test_current_feedback experiments.x57_arch.test_case_b_r2 experiments.x57_arch.test_case_b_r3 experiments.x57_arch.test_r3_start experiments.x57_arch.test_speed_review
+    & $py -B -m unittest experiments.x57_arch.test_arch experiments.x57_arch.test_case_b experiments.x57_arch.test_current_feedback experiments.x57_arch.test_case_b_r2 experiments.x57_arch.test_case_b_r3 experiments.x57_arch.test_r3_start experiments.x57_arch.test_r4 experiments.x57_arch.test_speed_review
     if ($LASTEXITCODE) { throw 'Case B tests failed' }
     & $py -B -u $entry --case B --stage ablation --workers 12 --until 64 --prepare-only
     if ($LASTEXITCODE) { throw 'Ablation preparation failed' }
     $plan = Read-StudyJson "$runs\$study\plan.json"
     if ($plan.code -ne $head -or $plan.revision -ne 'case_b_r3' -or
-        $plan.roster_design -ne 'matched_main_disks_plus_five' -or
+        $plan.roster_design -ne 'balanced_screened_lhs' -or $plan.protocol -ne 'case_b_r4' -or
+        $plan.performance_prior -ne 'native_learned_then_constant' -or $plan.units -ne 'transport_utility' -or
+        $plan.study.dual_credit_cap -ne 0.02 -or
         $plan.shared_start.commit -ne $resultSha -or $plan.shared_start.shared_only -ne 48 -or
         $plan.dispatch_cap_Wh -ne 45000 -or $plan.low_speed.alpha_deg -ne 8 -or
-        $plan.search.strategy -ne 'alternating_feasible_neighbourhood_v1' -or
+        $plan.search.strategy -ne 'alternating_axial_escape_v2' -or
         $plan.case_b_installation.total_from -ne 'lift_total_N' -or
         $plan.stage -ne 'ablation' -or $plan.case -ne 'B' -or $plan.workers -ne 12 -or
         $plan.low_speed.dual -ne 'current' -or $plan.total_budget -ne 64 -or
