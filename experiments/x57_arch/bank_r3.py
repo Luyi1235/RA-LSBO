@@ -16,7 +16,7 @@ from scipy.special import ndtr
 from .review_r3 import CAP_WH, DISPATCH_WH, FixedKernel, LEDGER, OutputObservation, cut, matrices, value
 
 
-def race(args):
+def race(args, *, return_trace=False):
     seed,order,load,labels,joint,branch,k=args
     results=[]
     for arm in range(4):
@@ -74,6 +74,12 @@ def race(args):
             selected=left[np.argmax(utility*other*energy)]
             visited.append(selected)
             trace.append(max(best,labels[selected][3]))
+        if return_trace:
+            # Post-run logging only. Preserve the unrounded score and pool
+            # index for each call, including the shared starting set.
+            results.append(dict(seed=seed,arm=arm,indices=list(map(int,visited)),
+                                values=[float(labels[i][3]) for i in visited]))
+            continue
         results.append(dict(seed=seed,arm=arm,best=[round(trace[i-9],6) for i in (16,32,48,64)],
                             average_best=round(float(np.mean(trace)),6),
                             stops=sum(not labels[i][2] for i in visited[8:])))
