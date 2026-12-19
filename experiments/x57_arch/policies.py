@@ -234,6 +234,10 @@ def smoke(p,points,arm,cold,tmp):
                         and q["engineering_energy_fit"]["axes"]==len(p.space.continuous)
                         and q["engineering_energy_fit"]["mode"]=="verified_prefix_gp"
                         and q["engineering_energy_fit"]["dispatch_cap_Wh"]==45000.,"Wrong R5 settings")
+                if getattr(p,"boundary",False):
+                    require(q.get("boundary")==r4.BOUNDARY and "joint_forecast" not in q and "cbob" not in q
+                            and (r4.decision_fields(q)["boundary_log_gain"] is None)==cold,
+                            "Wrong R8 acquisition")
                 if getattr(p,"cbob",False):
                     require(q.get("cbob")==r4.CBOB and "joint_forecast" not in q
                             and (r4.decision_fields(q)["cbob_log_gain"] is None)==cold,
@@ -270,7 +274,9 @@ def serve():
             require(msg["protocol"]==r4.PROTOCOL,"Unknown policy protocol")
             require(msg.get("joint") in (None,r4.JOINT),"Unknown refinement")
             require(msg.get("cbob") in (None,r4.CBOB),"Unknown margin weights")
-            r4.enable(p,joint=msg.get("joint") is not None,cbob=msg.get("cbob") is not None)
+            require(msg.get("boundary") in (None,r4.BOUNDARY),"Unknown R8 weights")
+            r4.enable(p,joint=msg.get("joint") is not None,cbob=msg.get("cbob") is not None,
+                      boundary=msg.get("boundary") is not None)
         if p.case=="B":
             from . import hardware
             hardware.enable_motor_screen(p)

@@ -135,15 +135,22 @@ class RiskPolicy:
         if hasattr(fitted, "correction"):
             terms["joint_dependence"] = fitted.correction(x)
         self.record(stage, candidates, scores, x, normalized, e.energy, raw.required_constraints,
-                    raw.constraints, terms, branches, margin_weight=getattr(fitted, "margin_weight", None))
+                    raw.constraints, terms, branches, margin_weight=getattr(fitted, "margin_weight", None),
+                    boundary_bonus=getattr(fitted, "boundary_bonus", None))
 
     @torch.no_grad()
     def record(self, stage, candidates, scores, x, normalized, energy, names, models, terms, branches=None,
-               *, margin_weight=None):
+               *, margin_weight=None, boundary_bonus=None):
         if STALL not in names or "usable_energy" in names or len(set(names)) != len(names):
             raise ValueError("Missing or duplicate risk factor")
         terms["usable_energy"] = energy.log_probability(x)
         weight_gain = np.zeros(len(scores)) if margin_weight is not None else None
+        if boundary_bonus:
+            fitted = torch.zeros_like(terms["usable_energy"])
+            supported = energy.supported(x)
+            resource = terms["usable_energy"] + terms["completion"]
+            terms["resource_bonus"] = boundary_bonus(torch.where(supported, resource, 0.))
+            contributions = {}
         for name in names:
             if name not in models:
                 terms[name] = torch.full((len(scores),), math.log(.5), dtype=torch.double)
@@ -153,8 +160,13 @@ class RiskPolicy:
             z = (threshold-p.mean)/p.variance.clamp_min(1e-12).sqrt()
             raw = torch.special.log_ndtr(z)
             terms[name] = raw if margin_weight is None else margin_weight(name, z, p)
+            if boundary_bonus:
+                contributions[name] = torch.where(p.supported, raw, 0.).reshape_as(fitted)
+                fitted = fitted + contributions[name]
             if weight_gain is not None:
                 weight_gain += (terms[name] - raw).reshape(-1).numpy()
+        if boundary_bonus:
+            terms["engineering_bonus"] = boundary_bonus(fitted)
         arrays = {k: np.asarray(v).reshape(-1) for k, v in terms.items()}
         scores = np.asarray(scores).reshape(-1)
         if not np.isfinite(scores).all() or not np.allclose(sum(arrays.values()), scores, atol=1e-7, rtol=1e-8):
@@ -177,8 +189,21 @@ class RiskPolicy:
         # total gain only for a fixed-pool comparison with ordinary CEI.
         if weight_gain is not None:
             arrays["cbob"] = weight_gain
+        if boundary_bonus:
+            arrays["boundary"] = arrays["resource_bonus"] + arrays["engineering_bonus"]
         for key, term in arrays.items():
             without = scores-term
+            if boundary_bonus:
+                # Recalculate the affected group when removing an individual factor.
+                if key in contributions:
+                    new = boundary_bonus(fitted-contributions[key])
+                    without = without-arrays["engineering_bonus"]+new.reshape(-1).numpy()
+                elif key == "completion":
+                    new = boundary_bonus(torch.where(supported, terms["usable_energy"], 0.))
+                    without = without-arrays["resource_bonus"]+new.reshape(-1).numpy()
+                elif key == "usable_energy":
+                    # The reach correction is a ratio relative to the energy model.
+                    without = without-arrays["completion"]-arrays["resource_bonus"]
             j = winner(without)
             gap = float(without[j]-without[i])
             effects[key] = dict(log_value=float(term[i]), alternative=ids[j], gap=gap,

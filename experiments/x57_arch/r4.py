@@ -30,9 +30,15 @@ CBOB=dict(version="r7", acquisition="eicb_signed_margins", beta=BETA,
           cold="unchanged", energy="unchanged", unsupported="unchanged")
 
 
-def enable(p, *, joint=False, cbob=False):
-    domain.mass.require(not ((joint or getattr(p,"joint_improvement",False)) and
-                             (cbob or getattr(p,"cbob",False))),"Choose a single acquisition")
+BOUNDARY=dict(version="r8", acquisition="grouped_bernoulli_variance",
+              groups=["projected_resource","fitted_engineering"], cold="unchanged",
+              unsupported="unchanged")
+
+
+def enable(p, *, joint=False, cbob=False, boundary=False):
+    modes=(joint or getattr(p,"joint_improvement",False), cbob or getattr(p,"cbob",False),
+           boundary or getattr(p,"boundary",False))
+    domain.mass.require(sum(modes)<=1,"Choose a single acquisition")
     domain.mass.require(p.case=="B" and p.revision==domain.R3,"R5 requires Case B R3 physics")
     if not getattr(p,"r4",False):
         from ra_lsbo.budget import digest
@@ -48,6 +54,11 @@ def enable(p, *, joint=False, cbob=False):
         from ra_lsbo.budget import digest
         p.cbob=True
         p.schema_id=digest([p.schema_id,CBOB])
+        p.contract_id=digest([p.contract_id,p.schema_id])
+    if boundary and not getattr(p,"boundary",False):
+        from ra_lsbo.budget import digest
+        p.boundary=True
+        p.schema_id=digest([p.schema_id,BOUNDARY])
         p.contract_id=digest([p.contract_id,p.schema_id])
 
 
@@ -103,7 +114,7 @@ def raw_view(rows):
     return [dict(r,score=r["kg_per_kWh"]) for r in rows]
 
 
-def decision_fields(proposal, *, joint=False, cbob=False):
+def decision_fields(proposal, *, joint=False, cbob=False, boundary=False):
     """Keep raw forecasts distinct from acquisition inputs and fixed-pool diagnostics."""
     pred=proposal.get("prediction") or {}
     experts=proposal.get("energy_experts") or {}
@@ -111,6 +122,12 @@ def decision_fields(proposal, *, joint=False, cbob=False):
     end=trace.get("cold") or trace.get("final") or {}
     effects=end.get("effects",{})
     extra={}
+    if boundary or "boundary" in proposal:
+        gain=effects.get("boundary",{})
+        extra.update(boundary_log_gain=gain.get("log_value"), boundary_flip=gain.get("strict_flip"),
+                     boundary_alternative=gain.get("alternative"),
+                     resource_log_gain=effects.get("resource_bonus",{}).get("log_value"),
+                     engineering_log_gain=effects.get("engineering_bonus",{}).get("log_value"))
     if cbob or "cbob" in proposal:
         gain=effects.get("cbob",{})
         extra.update(cbob_log_gain=gain.get("log_value"), cbob_flip=gain.get("strict_flip"),

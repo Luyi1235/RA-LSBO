@@ -10,6 +10,7 @@ from experiments.x57_case_b_formal.model import END
 from experiments.x57_case_b_sharing.adapter import BranchMap, MARGINS
 from experiments.x57_multirisk.adapter import MultiRisk
 from ra_lsbo.risk_core.cbob import log_weight
+from ra_lsbo.risk_core.boundary import log_bonus
 from ra_lsbo.risk_core.completion_refinement import LOG_MIN_COMPLETION, RiskWeightedRefinement
 from ra_lsbo.risk_core.observations import OutputObservation, finite
 from ra_lsbo.x57_cold_risk import CompletionPosterior
@@ -118,12 +119,15 @@ class BalancedRefinement(RiskWeightedRefinement):
             return log_weight(z, supported=post.supported)
         return torch.special.log_ndtr(z)
 
+    boundary_bonus = None
+
     def log_acquisition(self, features):
         raw = self.native.native
         require(raw.improvement is not None and raw.domain_model is None and raw.success_model is None,
                 "Expected the warm R5 objective without native solver heuristics")
         x = (features - raw.offset) / raw.scale
         value = raw.improvement(x)
+        fitted = torch.zeros_like(value) if self.boundary_bonus else None
         for name in raw.required_constraints:
             if name not in raw.constraints:
                 value = value - math.log(2.)
@@ -131,10 +135,26 @@ class BalancedRefinement(RiskWeightedRefinement):
             model, threshold = raw.constraints[name]
             post = model.posterior(x)
             z = (threshold - post.mean) / post.variance.clamp_min(1.e-12).sqrt()
-            value = value + self.margin_weight(name, z, post).squeeze(-1).squeeze(-1)
+            if self.boundary_bonus:
+                term = torch.special.log_ndtr(z)
+                fitted = fitted + torch.where(post.supported, term, 0.).squeeze(-1).squeeze(-1)
+            else:
+                term = self.margin_weight(name, z, post)
+            value = value + term.squeeze(-1).squeeze(-1)
         energy = self.native.energy.log_probability(features).squeeze(-1)
         reach = self.completion.log_probability(features).squeeze(-1).clamp_min(LOG_MIN_COMPLETION)
-        return value + energy + reach
+        resource = energy + reach
+        if self.boundary_bonus:
+            support = self.native.energy.supported(features).squeeze(-1)
+            value = value + self.boundary_bonus(fitted)
+            value = value + self.boundary_bonus(torch.where(support, resource, 0.))
+        return value + resource
+
+
+class BoundaryRefinement(BalancedRefinement):
+    """R8. Each fitted event group receives one smooth ranking adjustment."""
+    margin_weight = None
+    boundary_bonus = staticmethod(log_bonus)
 
 
 class Policy(RiskPolicy):
@@ -184,6 +204,8 @@ class Engine(MultiRisk):
         self.optimizer.risk_policy=Policy(problem.space,self.optimizer.settings.local_branches,arm)
         if getattr(problem,"cbob",False):
             self.optimizer.risk_policy.refinement=BalancedRefinement
+        if getattr(problem,"boundary",False):
+            self.optimizer.risk_policy.refinement=BoundaryRefinement
         self.optimizer.transport_prior=False
         self.accepted=self.optimizer.accepted
 
@@ -251,6 +273,11 @@ class Engine(MultiRisk):
                                   p_reach_projected=pooled)
         info.update(risk_audit=trace,energy_experts=ep,p_complete=reach,
                     performance_prior=r4.SPEC["performance_prior"],protocol=r4.PROTOCOL)
+        if getattr(self.problem,"boundary",False):
+            info["boundary"]=r4.BOUNDARY
+            require(all(("boundary" in trace[k]["effects"])==(k in ("raw","final"))
+                        for k in ("cold_raw","cold","raw","final") if k in trace),
+                    "Wrong R8 stage")
         if getattr(self.problem,"cbob",False):
             info["cbob"]=r4.CBOB
             require(all(("cbob" in trace[k]["effects"])==(k in ("raw","final"))

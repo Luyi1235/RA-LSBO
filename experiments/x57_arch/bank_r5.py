@@ -18,6 +18,7 @@ import torch
 
 from ra_lsbo.risk_core import mixed_gp, joint as coupling
 from ra_lsbo.risk_core.cbob import log_weight
+from ra_lsbo.risk_core.boundary import log_bonus
 from .review_r4 import archived
 from .review_r5 import (ARMS, EPS, N32, FixedKernel, MISSION_SEGMENTS, OutputObservation,
                         PrefixGP, calibration, features, fuse, group_divisors,
@@ -36,11 +37,12 @@ def fast(a,b,stable_tail=False):
     return _original(a,b,stable_tail)
 
 
-def signed_probability(data, done, left, group, kernel, warm, *, cbob=False):
+def signed_probability(data, done, left, group, kernel, warm, *, cbob=False, boundary=False):
     """Fixed-kernel analogue of the separate online margin models."""
     from experiments.x57_case_b_sharing.adapter import MARGINS
     # The unobserved group and the inactive cold model each give P=1/2.
     log_p = np.zeros(len(left))
+    fitted = np.zeros_like(log_p) if boundary and warm else None
     for key in np.unique(group[left]):
         at = np.flatnonzero(group[left] == key)
         same = [i for i in done if group[i] == key]
@@ -52,23 +54,28 @@ def signed_probability(data, done, left, group, kernel, warm, *, cbob=False):
             if not keep or (not warm and np.all(y <= 0.)):
                 log_p[at] -= math.log(2.)
                 continue
-            boundary = not warm or len(y) < 3
-            center = 0. if boundary else y.mean()
-            scale = max(np.sqrt(np.mean(y*y)), 1.e-12) if boundary else max(y.std(ddof=1), 1.e-6)
+            center_zero = not warm or len(y) < 3
+            center = 0. if center_zero else y.mean()
+            scale = max(np.sqrt(np.mean(y*y)), 1.e-12) if center_zero else max(y.std(ddof=1), 1.e-6)
             cross = kernel[np.ix_(keep, left[at])]
             w = np.linalg.solve(kernel[np.ix_(keep, keep)] + 1.e-4*np.eye(len(keep)), cross)
             mean = center + (y-center) @ w
             sd = scale * np.sqrt(np.maximum(1.-(w*cross).sum(0), 1.e-12))
             z = -mean/sd
-            log_p[at] += log_weight(torch.from_numpy(z)).numpy() if warm and cbob else log_ndtr(z)
-    return log_p
+            term = log_weight(torch.from_numpy(z)).numpy() if warm and cbob else log_ndtr(z)
+            log_p[at] += term
+            if fitted is not None:
+                fitted[at] += term
+    return log_p if fitted is None else log_p + log_bonus(fitted)
 
 
 def race(data,variables,seed,arm,*,coupled=False,trace=False,signed=False,
-         rank_start=False,diverse=False,unresolved=False,cbob=False):
-    if cbob:
+         rank_start=False,diverse=False,unresolved=False,cbob=False,boundary=False):
+    if cbob and boundary:
+        raise ValueError("Incompatible acquisition functions")
+    if cbob or boundary:
         if coupled or trace or rank_start or diverse or unresolved:
-            raise ValueError("CBOB uses the original cold start and no joint correction")
+            raise ValueError("Use the original cold start and no joint correction")
         signed=True
     tags={}
     x=torch.tensor([features(r,variables,tags) for r in data],dtype=torch.double)
@@ -133,7 +140,7 @@ def race(data,variables,seed,arm,*,coupled=False,trace=False,signed=False,
             weights=np.linalg.solve(joint[np.ix_(visited,visited)]+1.e-4*np.eye(len(visited)),kx)
             utility=utility*np.sqrt(np.maximum(1.-(kx*weights).sum(axis=0),1.e-12))
         if signed:
-            margin=signed_probability(data,done,left,group,joint,warm,cbob=cbob)
+            margin=signed_probability(data,done,left,group,joint,warm,cbob=cbob,boundary=boundary)
             other=np.exp(margin)
         pr=None
         if arm!=3:
@@ -145,11 +152,14 @@ def race(data,variables,seed,arm,*,coupled=False,trace=False,signed=False,
         table=np.zeros((len(left),3))
         log_q=margin.copy() if signed else np.log(other)
         direct=np.empty_like(other)
+        support=np.zeros(len(left),dtype=bool) if boundary and warm else None
         theta=np.zeros_like(other)
         for key in np.unique(group[left]):
             at=np.flatnonzero(group[left]==key)
             keep=[i for i in (done if arm==1 else visited) if group[i]==key]
             gp=PrefixGP(x.new_tensor(keep)[:,None],[labels[i][0] for i in keep],len(MISSION_SEGMENTS),kernel)
+            if support is not None:
+                support[at]=gp.n_complete>0
             pe,pg=gp.logs(x.new_tensor(left[at])[:,None])
             be,br,weight=calibration(hist.setdefault(key,[]))
             p=shifted(pe,x.new_tensor(be))
@@ -160,6 +170,8 @@ def race(data,variables,seed,arm,*,coupled=False,trace=False,signed=False,
                 p,_=fuse(p,shifted(pg,x.new_tensor(be)),shifted(x.new_tensor(pr[at]).log(),x.new_tensor(br)),weight)
             table[at]=torch.stack([p,pe,pg],dim=1).exp().numpy()
         base=table[:,0]*utility*other
+        if support is not None:
+            base[support]*=np.exp(log_bonus(np.log(table[support,0])))
         factor=np.ones_like(base)
         if warm and (coupled or trace):
             factor=coupling.log_factor(*(torch.from_numpy(a) for a in (-gap/sd,log_q,theta))).exp().numpy()
@@ -192,8 +204,9 @@ def race(data,variables,seed,arm,*,coupled=False,trace=False,signed=False,
                                                        labels[i][3],result>0))
         curve.append(max(best,result))
     details={}
-    if cbob:
-        details=dict(cbob=True,first=next((n for n,i in enumerate(visited,1) if labels[i][-1]>0.),None))
+    if cbob or boundary:
+        details=dict(first=next((n for n,i in enumerate(visited,1) if labels[i][-1]>0.),None))
+        details["boundary" if boundary else "cbob"]=True
     if trace:
         # Only the post-run audit can access all unselected outcomes.
         outcomes=[observe(j) for j in range(len(data))]
@@ -252,15 +265,17 @@ if __name__=="__main__":
     parser.add_argument("--paired",action="store_true",help="Run both acquisitions, including same-history audits")
     parser.add_argument("--signed",action="store_true",help="Use separate signed margins instead of a pass label")
     parser.add_argument("--summary",action="store_true",help="Paired run with one compact JSON report")
-    parser.add_argument("--cbob",action="store_true",help="R7 dynamic engineering weights, implies --signed")
+    ranking=parser.add_mutually_exclusive_group()
+    ranking.add_argument("--boundary",action="store_true",help="R8 two-group weights, implies --signed")
+    ranking.add_argument("--cbob",action="store_true",help="R7 dynamic engineering weights, implies --signed")
     parser.add_argument("--holdout-own",action="store_true",help="Remove a seed's historical autonomous designs")
     cold=parser.add_mutually_exclusive_group()
     cold.add_argument("--rank-start",action="store_true",help="Offline cold-start rank sensitivity check")
     cold.add_argument("--diverse",action="store_true",help="Weight cold feasibility by design novelty")
     cold.add_argument("--unresolved",action="store_true",help="Cold novelty only near missing terminal margins")
     args=parser.parse_args()
-    if args.cbob and (args.paired or args.summary or args.diverse or args.rank_start or args.unresolved):
-        parser.error("Use --cbob separately from R6 and cold-start alternatives")
+    if (args.cbob or args.boundary) and (args.paired or args.summary or args.diverse or args.rank_start or args.unresolved):
+        parser.error("Use the selected acquisition separately from R6 and cold-start alternatives")
     if args.holdout_own and args.summary:
         parser.error("Holdout pools have different sizes, use per-run output")
     torch.set_num_threads(1)
@@ -292,7 +307,7 @@ if __name__=="__main__":
                 for coupled in ([False,True] if paired else [False]):
                     result=race(pool,plan["variables"],seed,k,coupled=coupled,trace=paired,
                                 signed=args.signed,rank_start=args.rank_start,
-                                diverse=args.diverse,unresolved=args.unresolved,cbob=args.cbob)
+                                diverse=args.diverse,unresolved=args.unresolved,cbob=args.cbob,boundary=args.boundary)
                     if args.holdout_own:
                         result.update(holdout_own=True,pool_size=len(pool))
                     if args.summary:

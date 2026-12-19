@@ -93,6 +93,19 @@ class Energy:
             weight=weight.index_fill(0,ix,w)
         return tuple(t.reshape(shape) for t in (pe,pr,be,br,weight))
 
+    def supported(self, features):
+        """Does this query's energy regression have a complete training path?"""
+        if not self.branch_only:
+            return torch.full(features.shape[:-1], self.models[0].n_complete > 0,
+                              dtype=torch.bool, device=features.device)
+        z = (features-self.bounds[0])/self.bounds[1]
+        ids = self.router.index(z.reshape(-1,z.shape[-1]))
+        observed = torch.zeros_like(ids, dtype=torch.bool)
+        for key, model in self.models.items():
+            if model.n_complete:
+                observed |= ids == key
+        return observed.reshape(features.shape[:-1])
+
     def log_probability(self,x):
         pe,_,bias,_,_=self.forecast(x)
         return shifted(pe,bias)

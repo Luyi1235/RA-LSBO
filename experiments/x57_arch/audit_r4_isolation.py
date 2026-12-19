@@ -78,11 +78,21 @@ def preview(p,arm,seed,init):
                 return bool(np.max(s)-s[i]>1.e-9)
             nuisance=sum(arr(k) for k in rp.MARGINS if k!=rp.STALL)
             reach=arr("completion")
+            if "boundary" in policy.audit[stage]["effects"]:
+                nuisance += arr("engineering_bonus")
+                stall = models.get(rp.STALL)
+                if stall:
+                    known = stall[0].posterior(normalized).supported.reshape(-1).numpy()
+                    nuisance -= rp.log_bonus(np.where(known, arr(rp.STALL), 0.))
+                # Use the scoring backend for the exact zero check in A3.
+                base = torch.where(energy.supported(x),terms["usable_energy"],0.)
+                delta = terms["resource_bonus"] - rp.log_bonus(base)
+                reach = reach + delta.reshape(-1).numpy()
             out.update(n=len(ids),four_factor=float(np.exp(nuisance[i])),
                        four_flip=flip(a-nuisance),completion_flip=flip(a-reach),
                        completion_binding=int((reach < -1.e-9).sum()),
                        completion_winner_factor=float(np.exp(reach[i])))
-            if arm==policies.ARMS[3] and (policy.reach is not None or np.any(reach)):
+            if arm==policies.ARMS[3] and (policy.reach is not None or np.any(arr("completion")) or np.any(reach)):
                 raise AssertionError("A3 used completion")
             if arm==policies.ARMS[1] and energy.partial:
                 raise AssertionError("A1 has a partial expert")
@@ -92,7 +102,11 @@ def preview(p,arm,seed,init):
                 masked=rp.Energy(rep,points,engine.history,seed,energy.bounds,policies.ARMS[1])
                 raw=policy.reach.raw(candidates)
                 alt=masked.joint(x,raw.reshape(x.shape[:-1]).log())[0].reshape(-1).numpy()
-                out["partial_flip"]=flip(a-arr("usable_energy")-reach+alt)
+                remove=arr("usable_energy")+arr("completion")
+                if "resource_bonus" in terms:
+                    remove=remove+arr("resource_bonus")
+                    alt=alt+rp.log_bonus(np.where(masked.supported(x).reshape(-1).numpy(),alt,0.))
+                out["partial_flip"]=flip(a-remove+alt)
             out["pool_id"]=digest(ids)
         policy.record=inspect
         pick=engine.suggest(9)
@@ -100,6 +114,8 @@ def preview(p,arm,seed,init):
         out.update(seed=seed,arm=arm,stage=q["risk_stage"],winner=engine.pending[0],
                    layout=pick["candidate"]["discrete"]["prop_layout"],
                    forecast=q["prediction"]["p_energy_projected"])
+        if getattr(p,"boundary",False):
+            out.update(boundary=r4.BOUNDARY, **r4.decision_fields(q,boundary=True))
         if getattr(p,"cbob",False):
             out.update(cbob=r4.CBOB, **r4.decision_fields(q,cbob=True))
         if arm==policies.ARMS[2]:
@@ -112,13 +128,15 @@ def main():
     parser.add_argument("archive",type=Path)
     parser.add_argument("--seeds",type=int,nargs="+")
     parser.add_argument("--arms",choices=policies.ARMS,nargs="+")
-    parser.add_argument("--cbob",action="store_true",help="Audit R7 rankings on the same archive")
+    ranking=parser.add_mutually_exclusive_group()
+    ranking.add_argument("--boundary",action="store_true",help="Audit R8 on the same archive")
+    ranking.add_argument("--cbob",action="store_true",help="Audit R7 rankings on the same archive")
     args=parser.parse_args()
     torch.set_num_threads(1)
     torch.set_num_interop_threads(1)
     plan,rows=archived(args.archive)
     p=domain.Problem(FROZEN,"unused",revision=domain.R3)
-    r4.enable(p,cbob=args.cbob)
+    r4.enable(p,cbob=args.cbob,boundary=args.boundary)
     hardware.enable_motor_screen(p)
     for seed,arm,seq in histories(plan,rows):
         if (args.seeds and seed not in args.seeds) or (args.arms and arm not in args.arms):
