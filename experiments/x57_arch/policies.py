@@ -20,12 +20,12 @@ EXTERNAL=model.ARMS[1:]
 def validate(task,raw,audit,constraints,checks):
     row=original(task,raw,audit,constraints,checks)
     if task.get("study_revision")==R3:
-        from ra_lsbo.x57_energy_stop import DISPATCH_WH, CAP_WH, first_crossing
+        from ra_lsbo.x57_energy_stop import DISPATCH_WH, CAP_WH, first_crossing, dispatch_cap
         m=raw["metrics"]
         f=row["feedback"]
         if f["completion"]:
             require(m["usable_terminal_energy_Wh"]==CAP_WH and
-                    not first_crossing(m["mission_solver_segments"],DISPATCH_WH),
+                    not first_crossing(m["mission_solver_segments"],dispatch_cap(task)),
                     "Dispatch evidence mismatch")
             energy=m["terminal_energy_Wh"]
             require(math.isclose(energy/CAP_WH-1,f["constraints"]["usable_energy"],abs_tol=1e-9),

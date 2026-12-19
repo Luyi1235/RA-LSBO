@@ -241,12 +241,13 @@ def schedule(nexus,task,diagnostics,audit):
         seg.process.post_process["arch_group_check"]=check
 
 
-def dispatch_and_span(constraints, physical):
+def dispatch_and_span(constraints, physical, task=None):
     """One process per flight. Keep the frozen worker and battery audit intact."""
     from functools import partial
-    from ra_lsbo.x57_energy_stop import DISPATCH_WH, first_crossing, stopped_metrics
-    physical.first_crossing=partial(first_crossing,cap_wh=DISPATCH_WH)
-    physical.stopped_metrics=partial(stopped_metrics,cap_wh=DISPATCH_WH)
+    from ra_lsbo.x57_energy_stop import DISPATCH_WH, dispatch_cap, first_crossing, stopped_metrics
+    stop_wh=dispatch_cap(task) if task is not None else DISPATCH_WH
+    physical.first_crossing=partial(first_crossing,cap_wh=stop_wh)
+    physical.stopped_metrics=partial(stopped_metrics,cap_wh=stop_wh)
     native=constraints.design_constraints
     def common(c,d):
         span=math.sqrt(c["wing_area"]*c["aspect_ratio"])
@@ -273,7 +274,7 @@ def install(task,audit):
     if revision==R3:
         from problems.x57 import constraints
         import run_x57_energy_stop_worker as physical
-        dispatch_and_span(constraints,physical)
+        dispatch_and_span(constraints,physical,task)
     point=task["point"]
     settings=task["config"]["geometry"]
     require(project(point)==(task["candidate"],task["payload_kg"]) and stations(point)==task["stations"]

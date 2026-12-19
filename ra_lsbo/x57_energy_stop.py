@@ -9,6 +9,12 @@ DISPATCH_WH = CAP_WH - 2000.
 
 
 def dispatch_cap(task):
+    """Solver stop only. The R3 acceptance limit stays fixed, including diagnostics."""
+    if task.get("r3_tail_diagnostic") is True:
+        if (task.get("study_revision")!="case_b_r3" or task.get("mode")!="arch_B"
+                or not task.get("key","").startswith("0/shared/")):
+            raise ValueError("Diagnostic horizon outside isolated R3 panel")
+        return CAP_WH
     return DISPATCH_WH if task.get("study_revision") == "case_b_r3" else CAP_WH
 
 
