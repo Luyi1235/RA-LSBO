@@ -50,7 +50,7 @@ def valid_study(plan):
         return plan["study"]==SPEC
     return (plan["r9"]==R9 and plan["study"]==study(True) and plan.get("boundary")==BOUNDARY
             and plan.get("dispatch_cap_Wh")==R9["dispatch_cap_Wh"]==plan.get("battery_cap_Wh")
-            and plan.get("performance_prior")==R9["performance_prior"] and plan["stage"]=="ablation"
+            and plan.get("performance_prior")==R9["performance_prior"] and plan["stage"] in ("ablation","external")
             and "cbob" not in plan and "joint" not in plan)
 
 
@@ -59,6 +59,15 @@ def enable(p, *, joint=False, cbob=False, boundary=False, r9=False):
     modes=(joint or getattr(p,"joint_improvement",False), cbob or getattr(p,"cbob",False),
            boundary or getattr(p,"boundary",False))
     domain.mass.require(sum(modes)<=1,"Choose a single acquisition")
+    if p.case=="A" and r9:
+        from ra_lsbo.budget import digest
+        domain.mass.require(p.revision is None,"Case A uses the fixed payload domain")
+        if not getattr(p,"r9",False):
+            p.r4=p.r9=p.boundary=True
+            p.dispatch_cap_Wh=CAP_WH
+            p.schema_id=digest([p.schema_id,"case_a_r9_stored_Wh",SEARCH_RULE,BOUNDARY,R9])
+            p.contract_id=digest([p.contract_id,p.schema_id])
+        return
     domain.mass.require(p.case=="B" and p.revision==domain.R3,"R5 requires Case B R3 physics")
     if not getattr(p,"r4",False):
         from ra_lsbo.budget import digest

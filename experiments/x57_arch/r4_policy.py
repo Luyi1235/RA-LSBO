@@ -19,7 +19,7 @@ from ra_lsbo.x57_energy_stop import verified_stop, STATUS
 from ra_lsbo.x57_residual import RiskPolicy, STALL
 from ra_lsbo.risk_core.staged import EPS, intercept, shifted
 from .staged_energy import Energy
-from .policies import ARMS, require
+from .policies import ARMS, COMPLETE, require
 from . import r4
 
 
@@ -253,10 +253,10 @@ class Engine(MultiRisk):
                 all(trace[k]["effects"]["completion"]["log_value"]==0.
                     for k in ("cold_raw","cold","raw","final") if k in trace)),"Reach factor leaked")
         require(fit["mode"]=="verified_prefix_gp" and fit["branch_only"]==policy.branch_only
-                and fit["complete_only"]==(self.variant==ARMS[1])
+                and fit["complete_only"]==(self.variant in (ARMS[1],COMPLETE))
                 and (policy.reach is None or policy.reach.branch_only==policy.branch_only),
                 "Risk arm mismatch")
-        require(self.variant!=ARMS[1] or not fit["n_prefix"],"Censored magnitudes leaked")
+        require(self.variant not in (ARMS[1],COMPLETE) or not fit["n_prefix"],"Censored magnitudes leaked")
         trace.update(variant=self.variant,branch_only=policy.branch_only,completion_off=policy.completion_off,
                      prior_names=[],unknown_stall_count=sum(bool(r["feedback"].get("stall_quarantine"))
                                                           for r in self.history))
@@ -302,3 +302,56 @@ class Engine(MultiRisk):
 
 class Arm(BaseArm):
     implementation=Engine
+
+
+class CompleteEngine(Engine):
+    """A1. Charge every request, but only send terminal results to native learning."""
+
+    def _accept(self, row, phase):
+        if row["feedback"]["completion"] is True:
+            return super()._accept(row,phase)
+        point=self.problem.candidate_class(**row["candidate"])
+        key=self.problem.space.key(point)
+        require(row["charged"] is True and row["feedback"]["outcome"]!="infrastructure_error"
+                and key==row["candidate_id"] and row["seed"]==self.seed
+                and row["evaluation"]==len(self.history)+1 and self.optimizer.accepted(point),
+                "Invalid or duplicate incomplete evaluation")
+        # Do not update trust radii, latent features, support, calibration or reach.
+        self.optimizer.seen.add(key)
+        self.history.append(row)
+        return row
+
+    def suggest(self,pos):
+        ledger=self.history
+        require(len(ledger)+1==pos and self.pending is None and pos<=END,"A1 ledger mismatch")
+        learning=[r for r in ledger if r["feedback"]["completion"] is True]
+        require(len(learning)==len(self.optimizer.observations),"A1 training mismatch")
+        visited=[SimpleNamespace(candidate=self.problem.candidate_class(**r["candidate"])) for r in ledger]
+        novel=r4.novelty_check(self.problem.space,visited)
+        if not learning:
+            # The budget still progresses if all shared evaluations were cut.
+            from experiments.x57_five_method_paper.baselines import build
+            import numpy as np
+            rng=np.random.default_rng(np.random.SeedSequence([self.seed, pos, 901]))
+            for _ in range(10000):
+                point=build(self.problem,rng)
+                if novel(point) and self.accepted(point):
+                    self.pending=(self.problem.space.key(point),"screened_cold")
+                    return dict(candidate=point.to_dict(),phase=self.pending[1],
+                                proposal=dict(variant=COMPLETE,training_rows=0,charged_before=len(ledger)))
+            raise RuntimeError("No screened A1 design")
+        accept=self.accepted
+        self.history=self.optimizer.support_search.history=learning
+        self.accepted=lambda c: novel(c) and accept(c)
+        try:
+            pick=super().suggest(pos)
+            pick["proposal"].update(training_rows=len(learning),charged_before=len(ledger))
+            require(novel(self.problem.candidate_class(**pick["candidate"])),"Repeated A1 point")
+            return pick
+        finally:
+            self.history=self.optimizer.support_search.history=ledger
+            self.optimizer.accepted=self.accepted=accept
+
+
+class CompleteArm(Arm):
+    implementation=CompleteEngine

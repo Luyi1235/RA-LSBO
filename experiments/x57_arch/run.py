@@ -26,6 +26,8 @@ import json
 import uuid
 
 base=core.base
+if "X57_R9_PHYSICAL" in os.environ:
+    base.PHYSICAL=Path(os.environ["X57_R9_PHYSICAL"]).resolve()
 MAX_WORKERS=12  # Concurrent jobs. Each worker keeps its numerical libraries single-threaded.
 if __name__=="__main__" and sys.argv[1:2]==["--worker"]:
     def setup(request,audit):
@@ -110,7 +112,8 @@ def matched_diagnostics(rows):
 
 
 def plan_for(p,code,stage,workers):
-    if getattr(p,"cbob",False) or getattr(p,"boundary",False):
+    if (getattr(p,"cbob",False) or getattr(p,"boundary",False)) and not (
+            stage=="external" and p.case=="B" and getattr(p,"r9",False)):
         require(stage=="ablation","Dynamic weights require the paired ablation")
     arms=ARMS if stage=="ablation" else EXTERNAL if stage=="external" else ()
     plan=dict(case=p.case,stage=stage,code=code,schema_id=p.schema_id,contract=p.contract_id,
@@ -388,7 +391,7 @@ def verified(root,p,plan,s,arm,i):
     require(audit["response_sha256"]==sha256(f/"response.json") and start["request_hash"]==digest(task),
             "Unverified task identity")
     r=validate(task,raw,audit,p.required_constraints,expected(p.base,task)[task["design"]],
-               isolate=plan.get("protocol")==r4.PROTOCOL)
+               isolate=plan.get("protocol")==r4.PROTOCOL or bool(plan.get("server_r9")))
     r.update(start=start["start"],finish=audit["finish"],pid=start["pid"])
     row=checked_record(plan,task,pick,r,raw,f)
     row["response_sha256"]=audit["response_sha256"]

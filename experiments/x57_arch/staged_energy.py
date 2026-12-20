@@ -8,7 +8,7 @@ from ra_lsbo.x57_energy_stop import CAP_WH, DISPATCH_WH, MISSION_SEGMENTS, STATU
 from ra_lsbo.x57_cold_risk import _kernel
 from ra_lsbo.x57_cold_sampling import risk_coordinates
 from ra_lsbo.x57_response_energy import evidence
-from .policies import ARMS, require
+from .policies import ARMS, COMPLETE, require
 
 
 def increments(row,partial):
@@ -37,7 +37,7 @@ class Energy:
         require(len(caps)==1 and caps.issubset({DISPATCH_WH,CAP_WH}),"Mixed or missing dispatch budgets")
         self.cap=caps.pop()
         self.branch_only=local=arm==ARMS[2]
-        self.partial=arm!=ARMS[1]
+        self.partial=arm not in (ARMS[1],COMPLETE)
         self.off=arm==ARMS[3]
         self.bounds=bounds
         self.router=BranchMap(rep,bounds)

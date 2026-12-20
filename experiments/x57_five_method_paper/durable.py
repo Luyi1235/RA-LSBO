@@ -1,7 +1,6 @@
 """One physical launch per durable task identity."""
 from contextlib import contextmanager
 import json
-import msvcrt
 import os
 from pathlib import Path
 import sys
@@ -14,7 +13,12 @@ from ra_lsbo.x57_cold_worker import utc_now
 def locked(path):
     with path.open("a+b") as stream:
         stream.seek(0)
-        msvcrt.locking(stream.fileno(), msvcrt.LK_NBLCK, 1)
+        if sys.platform == "win32":
+            import msvcrt
+            msvcrt.locking(stream.fileno(), msvcrt.LK_NBLCK, 1)
+        else:
+            import fcntl
+            fcntl.flock(stream, fcntl.LOCK_EX | fcntl.LOCK_NB)
         yield
 
 

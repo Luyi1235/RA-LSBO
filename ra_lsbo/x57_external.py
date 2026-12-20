@@ -43,8 +43,14 @@ def record_from_row(problem, row):
     feedback = row["feedback"]
     candidate = row["candidate"]
     point = problem.candidate_class(**candidate)
+    checks = problem.precheck(candidate)
+    if getattr(problem, "revision", None) == "case_b_r3":
+        # The auxiliary motor is a sizing screen. The aircraft ledger omits it.
+        checks = dict(checks)
+        if not checks.pop("auxiliary_motor_size", 0.) <= 0.:
+            raise ValueError("Rejected auxiliary motor")
     if (problem.canonical(candidate) != candidate or problem.space.key(point) != row["candidate_id"]
-            or problem.precheck(candidate) != row["precheck"]
+            or checks != row["precheck"]
             or set(feedback["constraints"]) != set(problem.required_constraints)):
         raise ValueError("Feedback violates the common candidate or constraint contract")
     identity = f"{row.get('source_id', row.get('journal', row.get('worker_dir', 'ledger')))}:{row['call_id']}"

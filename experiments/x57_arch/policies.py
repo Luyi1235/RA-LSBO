@@ -16,6 +16,7 @@ METHOD="RA-LSBO"
 CRUISE_COMMON=("wing_area","aspect_ratio","payload_kg")
 ARMS=(METHOD,"no_partial_energy","local_risk","no_risk_head")
 EXTERNAL=model.ARMS[1:]
+COMPLETE="complete_observations_only"
 
 
 def validate(task,raw,audit,constraints,checks,*,isolate=False):
@@ -128,6 +129,8 @@ def record(task,proposal,receipt,raw,folder):
         return row
     energy=row["feedback"]["objective_Wh"]
     if task["mode"]=="arch_A":
+        if task.get("case_a_r9"):
+            row["dispatch_cap_Wh"]=acceptance_cap(task)
         row["feedback"]["optimization_loss"]=energy
     row["score"]=None if energy is None else -row["feedback"]["optimization_loss"]
     return row
@@ -158,8 +161,11 @@ def _policy(p,arm,seed,initial,folder):
 
 
 def policy(p,arm,seed,initial,folder):
-    if getattr(p,"r4",False) and arm in ARMS:
-        if getattr(p,"joint_improvement",False):
+    if getattr(p,"r4",False) and arm in (*ARMS,COMPLETE):
+        if arm==COMPLETE:
+            require(p.case=="A" and getattr(p,"r9",False),"Complete-only control requires Case A R9")
+            from .r4_policy import CompleteArm as Arm
+        elif getattr(p,"joint_improvement",False):
             from .r6_policy import Arm
         else:
             from .r4_policy import Arm
@@ -225,7 +231,7 @@ def smoke(p,points,arm,cold,tmp):
     keys=[]
     for pos in (9,10):
         pick=state.ask()
-        if p.revision and arm in ARMS:
+        if (p.revision or getattr(p,"r9",False)) and arm in (*ARMS,COMPLETE):
             q=pick["proposal"]
             if arm!="no_risk_head" and not getattr(p,"r4",False):
                 require(q["engineering_energy_fit"]["cruise_axes"]==len(p.space.continuous),
@@ -255,7 +261,11 @@ def smoke(p,points,arm,cold,tmp):
                     fit=q["engineering_energy_fit"]
                     require(len(fit["cruise_subspace"])==3 and fit["dispatch_cap_Wh"]==p.dispatch_cap_Wh,
                             "Wrong response geometry or cap")
-            if not cold and pos==10:
+            if arm==COMPLETE:
+                require(q["training_rows"]==pos-3 and q["charged_before"]==pos-1
+                        and q["risk_training_rows"]==pos-3 and not q["engineering_energy_fit"]["n_prefix"],
+                        "Incomplete evaluations leaked into A1")
+            if not cold and pos==10 and arm!=COMPLETE:
                 require(q["support_search"]["mode"]=="bounded","Recovery smoke check failed")
         row=fixture(p,seed,arm,pos,pick,cold)
         keys.append(row["candidate_id"])
@@ -269,7 +279,7 @@ def serve():
     with redirect_stdout(sys.stderr),TemporaryDirectory(prefix="x57-mda-") as tmp:
         msg=json.loads(sys.stdin.readline())
         arm,seed=msg["arm"],msg["seed"]
-        if arm in (*ARMS,*model.EXTERNAL):
+        if arm in (*ARMS,COMPLETE,*model.EXTERNAL):
             import torch
             torch.set_num_threads(1)
             torch.set_num_interop_threads(1)

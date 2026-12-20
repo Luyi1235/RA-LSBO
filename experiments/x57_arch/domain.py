@@ -219,7 +219,8 @@ class Problem(model.Problem):
                     contract=self.contract_id,mode="arch_"+self.case,point=point,candidate=candidate,
                     payload_kg=p,precheck=check,config=self.config,installed=installed(point,self.config["geometry"],self.revision),
                     **({"study_revision":R3} if self.revision==R3 else {}),
-                    **({"dispatch_cap_Wh":self.dispatch_cap_Wh} if getattr(self,"r9",False) else {}),
+                    **(({"dispatch_cap_Wh":self.dispatch_cap_Wh} if self.case=="B" else {"case_a_r9":True})
+                       if getattr(self,"r9",False) else {}),
                     stations=stations(point))
 
 
