@@ -163,7 +163,8 @@ def _policy(p,arm,seed,initial,folder):
 def policy(p,arm,seed,initial,folder):
     if getattr(p,"r4",False) and arm in (*ARMS,COMPLETE):
         if arm==COMPLETE:
-            require(p.case=="A" and getattr(p,"r9",False),"Complete-only control requires Case A R9")
+            require(getattr(p,"r9",False) and (p.case=="A" or (p.case=="B" and p.revision==R3)),
+                    "Complete-only control requires R9")
             from .r4_policy import CompleteArm as Arm
         elif getattr(p,"joint_improvement",False):
             from .r6_policy import Arm

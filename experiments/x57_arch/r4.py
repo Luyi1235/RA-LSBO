@@ -50,7 +50,7 @@ def valid_study(plan):
         return plan["study"]==SPEC
     return (plan["r9"]==R9 and plan["study"]==study(True) and plan.get("boundary")==BOUNDARY
             and plan.get("dispatch_cap_Wh")==R9["dispatch_cap_Wh"]==plan.get("battery_cap_Wh")
-            and plan.get("performance_prior")==R9["performance_prior"] and plan["stage"] in ("ablation","external")
+            and plan.get("performance_prior")==R9["performance_prior"] and plan["stage"] in ("ablation","external","ablation_new_a1")
             and "cbob" not in plan and "joint" not in plan)
 
 

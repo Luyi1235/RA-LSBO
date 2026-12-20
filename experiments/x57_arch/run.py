@@ -321,7 +321,7 @@ def checked_record(plan, task, pick, receipt, raw, folder):
             row.update(diagnostic_only=True,score=None)
             row["feedback"]["optimization_loss"]=None
         elif plan.get("protocol")==r4.PROTOCOL:
-            require(r4.valid_study(plan) and plan["stage"] in ("ablation","external")
+            require(r4.valid_study(plan) and plan["stage"] in ("ablation","external","ablation_new_a1")
                     and row["dispatch_cap_Wh"]==plan["dispatch_cap_Wh"],
                     "Wrong R5 scoring contract")
             row=r4.objective(row)
