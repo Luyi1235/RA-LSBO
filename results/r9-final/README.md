@@ -1,6 +1,6 @@
 # RA-LSBO · R9 最终实验结果
 
-**四组实验已完成 N64。** Case A 消融使用新 A1，Case B 原始消融保留旧 A1。Case B 新 A1 补跑单独归档。
+**Case B 正式消融继续采用旧 A1。** 新 A1 的 N64 补充实验已单独归档，暂不纳入 Case B 正式消融的统计、排名和结论。Case A 的既有结果保持原样。
 
 | 算例 | 实验与归档 | 主指标 | 状态 |
 |---|---|---|---|
@@ -8,14 +8,14 @@
 | Case A | [消融实验 · 新 A1](case-a-ablation/README.md) | 任务储能消耗 Wh，越低越好 | **已完成 N64** |
 | Case B | [外部算法对比](case-b-external/README.md) | 运输效用，越高越好 | **已完成 N64** |
 | Case B | [正式消融 · 旧 A1](case-b-ablation-old-a1/README.md) | 运输效用，越高越好 | **已完成 N64** |
-| Case B | [新 A1 补充消融与工作机命令](case-b-ablation-new-a1/README.md) | 运输效用，越高越好 | 待归档，6 路并发 |
+| Case B | [补充实验 · 新 A1](case-b-ablation-new-a1/README.md) | 运输效用，越高越好 | **N64 已归档，仅作补充** |
 
 ### A1 的两种定义
 
 | 版本 | 代码标识 | 未完成评价如何使用 |
 |---|---|---|
-| **旧 A1，Case B 原始轮次** | `no_partial_energy` | 屏蔽截断能量数值，仍使用已核验的截断事件 |
-| **新 A1，Case A 已完成** | `complete_observations_only` | 只计预算和去重，所有学习仅使用完整评价，包括完整但违反约束的设计 |
+| **旧 A1，Case B 正式消融** | `no_partial_energy` | 屏蔽截断能量数值，仍使用已核验的截断事件 |
+| **新 A1，Case A 消融与 Case B 补充实验** | `complete_observations_only` | 只计预算和去重，所有学习仅使用完整评价，包括完整但违反约束的设计 |
 
 A2 将风险建模限制在构型分支内。A3 移除任务到达分类头。各组使用相同的 6 个种子，每个种子共享 8 次初始评价，之后各自顺序评价 56 次。调度上限为 47,000 Wh。
 
@@ -110,6 +110,12 @@ A2 将风险建模限制在构型分支内。A3 移除任务到达分类头。�
 - [实验计划](case-b-ablation-old-a1/x57-arch-b-ablation-8900f7b4ee-r9-n64/plan.json) · [正式报告](case-b-ablation-old-a1/x57-arch-b-ablation-8900f7b4ee-r9-n64/report.json) · [原始评价台账](case-b-ablation-old-a1/x57-arch-b-ablation-8900f7b4ee-r9-n64/calls.jsonl.gz) · [SHA-256 清单](case-b-ablation-old-a1/x57-arch-b-ablation-8900f7b4ee-r9-n64/SHA256SUMS.txt)
 - [逐点评价轨迹](case-b-ablation-old-a1/x57-arch-b-ablation-8900f7b4ee-r9-n64/trajectories.csv) · [各预算结果](case-b-ablation-old-a1/x57-arch-b-ablation-8900f7b4ee-r9-n64/checkpoints.csv) · [配对统计](case-b-ablation-old-a1/x57-arch-b-ablation-8900f7b4ee-r9-n64/paired.csv) · [原始能效](case-b-ablation-old-a1/x57-arch-b-ablation-8900f7b4ee-r9-n64/raw_checkpoints.csv) · [原始能效配对](case-b-ablation-old-a1/x57-arch-b-ablation-8900f7b4ee-r9-n64/raw_paired.csv)
 - [奖励权重敏感性](case-b-ablation-old-a1/x57-arch-b-ablation-8900f7b4ee-r9-n64/reward_sensitivity.csv) · [推进功率异常记录](case-b-ablation-old-a1/x57-arch-b-ablation-8900f7b4ee-r9-n64/power_rejections.json) · [自主搜索记录](case-b-ablation-old-a1/x57-arch-b-ablation-8900f7b4ee-r9-n64/search.csv)
+
+## Case B 补充实验 · 新 A1
+
+**仅作补充，暂不用于正式消融。** 工作机复用 48 条初始评价，对 6 个种子各新增 56 次评价，共 336 次。N64 新 A1 的平均最佳可行运输效用为 1.83065，完整算法为 1.82723，双方各胜 3 次。自主评价中，新 A1 有 71 次能量早停，完整算法有 12 次。
+
+[补充实验与逐种子结果](case-b-ablation-new-a1/README.md) · [四个检查点](case-b-ablation-new-a1/archive/results/) · [原始回执与求解器工件](case-b-ablation-new-a1/archive/worker-artifacts/) · [校验清单](case-b-ablation-new-a1/archive/SHA256SUMS.txt)
 
 ### 后续归档约定
 
