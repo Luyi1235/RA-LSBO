@@ -1,0 +1,49 @@
+% Requires booktabs. Contains external and ablation tables.
+% External comparison
+\begin{table*}[t]\centering\small
+\setlength{\tabcolsep}{4pt}
+\caption{External comparison at $N=64$ over six paired seeds. Case A minimizes stored energy consumption (Wh). Case B maximizes transport utility.}
+\begin{tabular}{@{}llrrrrrrr@{}}
+\toprule
+Case & Method & Mean & SD & Median & W/T/L & \% change & Feasible & Stops \\
+\midrule
+A & RA-LSBO & 42458.6 & 208.3 & 42388.6 & -- & -- & 270 & 2 \\
+A & logCEI & 44101.4 & 569.4 & 43997.4 & 6/0/0 & +3.716 & 165 & 25 \\
+A & Mixed GA & 45291.8 & 969.2 & 45210.7 & 6/0/0 & +6.217 & 272 & 32 \\
+A & SCBO* & 45762.8 & 656.7 & 45644.7 & 6/0/0 & +7.205 & 76 & 203 \\
+A & Random & 45875.0 & 323.8 & 45932.4 & 6/0/0 & +7.443 & 65 & 221 \\
+\midrule
+B & RA-LSBO & 1.82723 & 0.03053 & 1.83390 & -- & -- & 288 & 12 \\
+B & logCEI & 1.74613 & 0.03628 & 1.74852 & 6/0/0 & +4.669 & 152 & 23 \\
+B & Mixed GA & 1.73272 & 0.04598 & 1.73697 & 6/0/0 & +5.506 & 274 & 7 \\
+B & SCBO* & 1.69044 & 0.03350 & 1.68323 & 6/0/0 & +8.122 & 130 & 71 \\
+B & Random & 1.65684 & 0.04038 & 1.66633 & 6/0/0 & +10.351 & 115 & 85 \\
+\bottomrule
+\end{tabular}
+\par\smallskip
+\begin{minipage}{.98\linewidth}\footnotesize SD is the sample standard deviation. W/T/L and mean paired percentage changes are relative to each control, with gains favoring RA-LSBO. The last two columns count feasible evaluations and energy stops among 336 post-initial calls per method per case. SCBO* is the screened adaptation.\end{minipage}
+\end{table*}
+
+% Ablation
+\begin{table*}[t]\centering\small
+\setlength{\tabcolsep}{4pt}
+\caption{Ablation (Case A uses new A1 and Case B uses old A1) at $N=64$ over six paired seeds. Case A minimizes stored energy consumption (Wh). Case B maximizes transport utility.}
+\begin{tabular}{@{}llrrrrrrr@{}}
+\toprule
+Case & Method & Mean & SD & Median & W/T/L & \% change & Feasible & Stops \\
+\midrule
+A & RA-LSBO & 42458.6 & 208.3 & 42388.6 & -- & -- & 270 & 2 \\
+A & A1-new & 42976.5 & 803.9 & 42899.5 & 4/0/2 & +1.174 & 249 & 11 \\
+A & A2 & 43608.5 & 1139.2 & 43230.0 & 6/0/0 & +2.578 & 265 & 5 \\
+A & A3 & 42608.5 & 1008.5 & 42426.0 & 2/0/4 & +0.302 & 282 & 0 \\
+\midrule
+B & RA-LSBO & 1.82723 & 0.03053 & 1.83390 & -- & -- & 288 & 12 \\
+B & A1-old & 1.82505 & 0.03501 & 1.81092 & 3/0/3 & +0.134 & 285 & 16 \\
+B & A2 & 1.78360 & 0.04353 & 1.77944 & 6/0/0 & +2.487 & 267 & 28 \\
+B & A3 & 1.81777 & 0.05751 & 1.81087 & 5/0/1 & +0.597 & 283 & 13 \\
+\bottomrule
+\end{tabular}
+\par\smallskip
+\begin{minipage}{.98\linewidth}\footnotesize SD is the sample standard deviation. W/T/L and mean paired percentage changes are relative to each control, with gains favoring RA-LSBO. The last two columns count feasible evaluations and energy stops among 336 post-initial calls per method per case. The full method is reused from the external comparison.\end{minipage}
+\end{table*}
+

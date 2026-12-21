@@ -10,6 +10,18 @@
 | Case B | [正式消融 · 旧 A1](case-b-ablation-old-a1/README.md) | 运输效用，越高越好 | **已完成 N64** |
 | Case B | [补充实验 · 新 A1](case-b-ablation-new-a1/README.md) | 运输效用，越高越好 | **N64 已归档，仅作补充** |
 
+## 论文图表与复现
+
+[论文图表方案与英文图注](paper/README.md) · [18 项文献与图表依据](paper/literature.md) · [主结果表 PDF](paper/preview/tables.pdf) · [LaTeX 源码](paper/preview/tables.tex) · [工作机复现](paper/reproduce.md) · [精简绘图包](paper/R9-plot-kit.zip)
+
+**半预算下的外部对比。** 在 Case A 和 Case B 的全部六个配对种子上，RA-LSBO 用 32 次评价得到的最佳可行值均优于四个外部算法各自用 64 次评价的结果。以每个种子中最好的外部 N64 结果为参照，RA-LSBO 达到该水平的评价次数中位数分别为 **22 和 24**，最晚分别为第 26 和 31 次。计数含 8 个共享初始点。这是对现有轨迹的回顾性比较，衡量评价次数，未测量耗时加速比。
+
+[![半预算逐种子比较和累计达到同种子最强外部终值的运行数](paper/preview/P2_efficiency.png)](paper/preview/P2_efficiency.pdf)
+
+[主图 P1 外部对比与终值分布](paper/preview/P1_external.pdf) · [主图 P2 评价效率](paper/preview/P2_efficiency.pdf) · [主图 P3 正式消融](paper/preview/P3_ablation.pdf) · [逐种子达标数据](paper/preview/targets.csv) · [去奖励复核](paper/preview/B_raw32_vs_64.csv)
+
+[可行率与能量早停率](paper/preview/F3_outcomes.png) · [最终可行设计](paper/preview/F4_geometry.png) · [全预算轨迹](paper/preview/S1_individual.png) · [Case B 重评分](paper/preview/S2_reward.png) · [新 A1 补充诊断](paper/preview/S3_caseB_supplement.png)
+
 ### A1 的两种定义
 
 | 版本 | 代码标识 | 未完成评价如何使用 |
