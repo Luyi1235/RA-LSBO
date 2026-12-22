@@ -1,0 +1,174 @@
+"""Separate process for the predeclared KPLS sensitivity run. No physical evaluator."""
+import json
+import os
+import sys
+from contextlib import redirect_stdout
+from importlib.metadata import version
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from time import monotonic
+
+for name in ("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS", "NUMBA_NUM_THREADS",
+             "NUMEXPR_NUM_THREADS", "VECLIB_MAXIMUM_THREADS", "BLIS_NUM_THREADS"):
+    os.environ[name] = "1"
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+
+import numpy as np
+from pymoo.core.population import Population
+from sb_arch_opt.algo.arch_sbo.api import get_arch_sbo_gp
+from smt.surrogate_models.kpls import KPLS
+from smt.surrogate_models.krg_based import MixIntKernelType
+from experiments.x57_arch.archsbo20 import Space, outputs, VERSIONS
+from experiments.x57_arch import r4, hardware
+from experiments.x57_arch.domain import Problem
+from experiments.x57_case_b_formal.model import require
+from experiments.x57_arch.kpls_protocol import ARM, MAX_ASKS, components
+
+
+def exact(p, row):
+    f, g = outputs(p, row)
+    return bool(np.isfinite(f + g).all())
+
+
+def configure(infill, valid):
+    # SBArchOpt 1.7.1's MultiSurrogateModel copies this template once per output
+    # on every set_training_values(). Preserve the native object, RNG and history.
+    model = infill.surrogate_model._surrogate
+    require(isinstance(model, KPLS) and not infill._model_is_hierarchical
+            and not model.supports["x_hierarchy"]
+            and model.options["categorical_kernel"] == MixIntKernelType.CONT_RELAX,
+            "Unexpected native GP or categorical kernel")
+    model.options["n_comp"] = components(valid)
+    return model.options["n_comp"]
+
+
+class Policy:
+    def __init__(self, p, seed, rows):
+        self.p, self.seed, self.schema = p, seed, Space(p)
+        self.seen, self.pending = set(), None
+        require(len(rows) == 8, "Expected shared N8")
+        for i, row in enumerate(rows, 1):
+            self.accept(row, "shared", i)
+        self.valid = sum(exact(p, r) for r in rows)
+        x, active = self.schema.correct_x(np.asarray([self.schema.encode(r["candidate"]) for r in rows]))
+        require(all(self.schema.decode(u) == r["candidate"] for u, r in zip(x, rows)), "Changed N8")
+        f, g = map(np.asarray, zip(*(outputs(p, r) for r in rows)))
+        pop = Population.new(X=x, F=f, G=g, H=np.empty((8, 0)), is_active=active)
+        for item in pop:
+            item.evaluated.update(("F", "G", "H"))
+        self.opt = get_arch_sbo_gp(self.schema, init_size=8, init_sampling=pop)
+        self.opt.setup(self.schema, seed=seed, termination=("n_eval", 64))
+        initial = self.opt.ask()
+        require(len(initial) == 8 and np.array_equal(initial.get("X"), x), "Changed initial population")
+        self.opt.evaluator.n_eval = 8
+        self.opt.tell(infills=initial)
+        configure(self.opt.infill_obj, self.valid)
+
+    def accept(self, row, arm, i):
+        x = row["candidate"]
+        key = self.p.space.key(self.p.candidate_class(**x))
+        require(row["seed"] == self.seed and row["arm"] == arm and row["evaluation"] == i
+                and row["event"] == "settled" and row["charged"] is True
+                and key == row["candidate_id"] and key not in self.seen
+                and self.p.canonical(x) == x and max(self.p.precheck(x).values()) <= 0,
+                "Unexpected, duplicate or inadmissible observation")
+        self.seen.add(key)
+
+    def check_fit(self):
+        # Disposable copy of the service. Exercise the installed training path on
+        # the exact shared data without searching or communicating with a solver.
+        infill = self.opt.infill_obj
+        infill.problem = self.schema
+        infill._initialize()
+        infill.total_pop = self.opt.pop
+        infill._build_model()
+        require(len(infill.x_train) == self.valid and infill.was_trained == (self.valid >= 2),
+                "Wrong N8 training set")
+        return dict(seed=self.seed, valid=self.valid, trained=bool(infill.was_trained),
+                    dim=components(self.valid) if infill.was_trained else None)
+
+    def ask(self):
+        n = len(self.seen)
+        require(self.pending is None and n == self.opt.evaluator.n_eval and n < 64, "Wrong ask")
+        self.p.verify_frozen()
+        infill = self.opt.infill_obj
+        k = configure(infill, self.valid)
+        rejected = []
+        for attempt in range(1, MAX_ASKS + 1):
+            before = monotonic()
+            pop = self.opt.ask()
+            print("NATIVE_SECONDS", n+1, attempt, monotonic()-before, "TRAIN_SECONDS",
+                  infill.time_train, file=sys.stderr, flush=True)
+            # In 1.7.1 this list only stores past optimization results. Never
+            # inspect their populations or keep them alive during long retries.
+            infill.opt_results = None
+            require(pop is not None and len(pop) == 1, "Expected one original proposal")
+            require(self.opt.evaluator.n_eval == n and len(infill.total_pop) == n
+                    and len(infill.x_train) == self.valid and infill.was_trained == (self.valid >= 2),
+                    "Native history changed")
+            if infill.was_trained:
+                require(all(m.options["n_comp"] == k for m in infill.surrogate_model._models),
+                        "Wrong fitted KPLS dimension")
+            x, mask = self.schema.correct_x(pop.get("X"))
+            point = self.schema.decode(x[0])
+            key = self.p.space.key(self.p.candidate_class(**point))
+            bad = sorted(t for t, v in self.p.precheck(point).items() if not np.isfinite(v) or v > 0)
+            if key in self.seen or bad:
+                rejected.append(dict(candidate_id=key, failed=bad, duplicate=key in self.seen))
+                print("GATE", n+1, attempt, rejected[-1], flush=True, file=sys.stderr)
+                continue
+            pop.set("X", x, "is_active", mask)
+            self.pending = (point, pop)
+            return dict(candidate=point, phase=ARM, proposal=dict(
+                charged_before=n, n_complete=self.valid, kpls_components=k,
+                native_surrogate_trained=bool(infill.was_trained), native_asks=attempt,
+                precheck_rejections=rejected, from_native_population=False))
+        raise RuntimeError(f"Seed {self.seed} N{n+1}: {MAX_ASKS} rejected native outputs; no fallback")
+
+    def tell(self, row):
+        require(self.pending is not None and row["candidate"] == self.pending[0], "Pending point mismatch")
+        self.accept(row, ARM, len(self.seen)+1)
+        f, g = outputs(self.p, row)
+        pop = self.pending[1]
+        pop.set("F", np.array([f]), "G", np.array([g]), "H", np.empty((1, 0)))
+        pop[0].evaluated.update(("F", "G", "H"))
+        self.opt.evaluator.n_eval += 1
+        self.opt.tell(infills=pop)
+        self.valid += int(exact(self.p, row))
+        self.pending = None
+
+
+def serve():
+    stream = sys.stdout
+    with redirect_stdout(sys.stderr), TemporaryDirectory(prefix="arch-kpls-") as tmp:
+        deps = {name: version(name) for name in VERSIONS}
+        require(deps == VERSIONS, "Version mismatch: "+str(deps))
+        msg = json.loads(sys.stdin.readline())
+        require(msg["arm"] == ARM, "Wrong service")
+        p = Problem(msg["physical"], Path(tmp)/"unused", msg["case"], revision=msg["revision"])
+        r4.enable(p, r9=True)
+        if p.case == "B":
+            hardware.enable_motor_screen(p)
+        require(p.schema_id == msg["schema_id"], "Wrong schema")
+        if "probe" in msg:
+            checks = []
+            for seed, rows in msg["probe"]:
+                print("FIT_N8", seed, file=sys.stderr, flush=True)
+                checks.append(Policy(p, seed, rows).check_fit())
+            print(json.dumps(dict(deps=deps, checks=checks)), file=stream, flush=True)
+            return
+        policy = Policy(p, msg["seed"], msg["initial"])
+        for line in sys.stdin:
+            req = json.loads(line)
+            require(req["seed"] == policy.seed, "Cross-seed data")
+            if req["previous"] is not None:
+                policy.tell(req["previous"])
+            before = monotonic()
+            result = policy.ask() if req["ask"] else None
+            if result:
+                print("ASK_SECONDS", len(policy.seen)+1, monotonic()-before, file=sys.stderr, flush=True)
+            print(json.dumps(result, allow_nan=False), file=stream, flush=True)
+
+
+if __name__ == "__main__":
+    serve()
