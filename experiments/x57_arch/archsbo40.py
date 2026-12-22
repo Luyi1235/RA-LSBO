@@ -15,10 +15,10 @@ from threading import Lock
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
-from experiments.x57_arch import external20 as x
+from experiments.x57_arch import external20 as x, kpls_watch as watch
 from experiments.x57_arch.external20 import (run, base, core, digest, require, sha256, NODES,
                                               SEEDS, NEW, OLD, END, compact, peak, report_series)
-from experiments.x57_arch.kpls_protocol import ARM, MAX_ASKS, components
+from experiments.x57_arch.kpls_protocol import ARM, MAX_ASKS, components, fallback_seed
 
 CODE = "9b79a77e51aace9ad2d10f7f32c87264796cfbbf"
 FIVE = "f6f582362ca0001181a720e7e46dc86a7a7c3f71"
@@ -66,7 +66,9 @@ def make_plan(physical, case, code, exe, source):
                              effective_components="min(10, complete-1) when complete >= 2",
                              kernel="CONT_RELAX", surrogate_hierarchy=False, inner_domain="native",
                              rejection="first passing native ask, no tell or population reselection",
-                             max_native_asks=MAX_ASKS))
+                             exhaustion="one paid screened random_search point with ordinary tell",
+                             max_native_asks=MAX_ASKS, idle_seconds=watch.IDLE_SECONDS,
+                             slot_seconds=watch.SLOT_SECONDS))
     return p, plan
 
 
@@ -130,15 +132,23 @@ def pin_cpu(cpu):
         os.sched_setaffinity(0, before)
 
 
-def audit_proposal(q, i):
+def audit_proposal(q, i, case=None, seed=None, key=None):
     valid = q["n_complete"]
+    random = q["random_fallback"]
     require(q["charged_before"] == i-1 and 0 <= valid <= i-1
             and q["kpls_components"] == components(valid)
             and q["native_surrogate_trained"] == (valid >= 2)
-            and q["from_native_population"] is False
-            and 1 <= q["native_asks"] == len(q["precheck_rejections"])+1 <= MAX_ASKS
+            and q["from_native_population"] is False and type(random) is bool
+            and 1 <= q["native_asks"] == len(q["precheck_rejections"])+int(not random) <= MAX_ASKS
             and all(r["duplicate"] or r["failed"] for r in q["precheck_rejections"]),
-            "Unexpected native proposal record")
+            "Unexpected proposal record")
+    f = q["fallback"]
+    if random:
+        require(q["native_asks"] == MAX_ASKS and f["stream"] == fallback_seed(case, seed, i)
+                and f["candidate_id"] == key and 0 <= f["screened_out"] and 0 <= f["duplicates"]
+                and f["screened_out"] + f["duplicates"] < 10000, "Invalid fallback provenance")
+    else:
+        require(f is None, "Unexpected fallback data")
 
 
 class Campaign(run.Campaign):
@@ -157,36 +167,63 @@ class Campaign(run.Campaign):
         return dict(self.options(s, ARM), protocol=x.r4.PROTOCOL,
                     initial=[x.arch_input(r) for r in self.initial[s]])
 
-    def preflight(self):
-        seed = SEEDS[0]
-        msg = dict(self.options(seed, ARM), probe=[(s, self.message(s)["initial"]) for s in SEEDS])
-        with run.service(ENTRY, self.exe, self.out/"probe.log", msg) as receive:
-            report = receive()
-            require([item["seed"] for item in report["checks"]] == list(SEEDS), "Missing N8 fit")
-            core.pin(self.out/"probe.json", report)
-        print("READY", self.p.case, report, flush=True)
+    def status(self, s, stage, **info):
+        folder = self.out/"seeds"/str(s)
+        folder.mkdir(parents=True, exist_ok=True)
+        base.write(folder/"status.json", dict(stage=stage, time=base.now(), **info))
+        return folder
+
+    def preflight(self, s, cpu, end):
+        with pin_cpu(cpu):
+            folder = self.status(s, "checking_N8")
+            msg = dict(self.options(s, ARM), probe=[(s, self.message(s)["initial"])])
+            with watch.service(ENTRY, self.exe, folder/"probe.log", msg, None) as (report, _):
+                require([item["seed"] for item in report["checks"]] == [s], "Missing N8 fit")
+                core.pin(folder/"probe.json", report)
+            self.status(s, "ready")
+            print("READY", self.p.case, s, report, flush=True)
 
     def evaluate(self, s, arm, i, pick):
         require(arm == ARM and s in SEEDS and 9 <= i <= END and pick["phase"] == ARM,
                 "Forbidden physical slot")
-        audit_proposal(pick["proposal"], i)
+        key = self.p.space.key(self.p.candidate_class(**pick["candidate"]))
+        audit_proposal(pick["proposal"], i, self.p.case, s, key)
         saved = self.tasks/str(s)/arm/f"{i:03d}"/"selection.json"
         if saved.exists():
             require(base.read(saved) == pick, "Non-deterministic optimizer replay: "+str(saved))
         return super().evaluate(s, arm, i, pick)
 
     def trajectory(self, s, cpu, end):
-        with pin_cpu(cpu), run.service(ENTRY, self.exe, self.out/f"{s}-{ARM}.log", self.message(s)) as step:
+        self.preflight(s, cpu, end)
+        log = self.out/f"{s}-{ARM}.log"
+        folder = self.status(s, "starting")
+
+        def progress(event):
+            self.status(s, "rejected", **event)
+
+        with pin_cpu(cpu), watch.service(ENTRY, self.exe, log, self.message(s), progress) as (ready, step):
+            require(ready == dict(seed=s, ready=True), "Wrong optimizer")
             previous = None
+            history = [compact(r) for r in self.initial[s]]
+            fallbacks = 0
             for i in range(9, end+1):
                 require(not self.stop.is_set(), "Campaign paused")
-                pick = step(s, previous)
+                self.status(s, "asking", evaluation=i)
+                pick = step(dict(seed=s, previous=previous, ask=True, slot=i), i)
+                q = pick["proposal"]
+                fallbacks += int(q["random_fallback"])
+                self.status(s, "evaluation", evaluation=i, asks=q["native_asks"],
+                            random_fallback=q["random_fallback"])
                 row = self.evaluate(s, ARM, i, pick)
                 x.audit_row(self.plan, row, s, ARM, i)
                 previous = x.arch_input(row)
+                history.append(compact(row))
                 if i in NODES:
+                    summary = run.analysis.summary(self.p, history, s, ARM)[0]
+                    core.pin(folder/f"n{i}.json", dict(summary, random_fallbacks=fallbacks))
                     self.checkpoint(i)
-            step(s, previous, False)
+            step(dict(seed=s, previous=previous, ask=False, slot=end), end)
+        self.status(s, "complete", evaluation=end, random_fallbacks=fallbacks)
 
     def checkpoint(self, n):
         # Each seed keeps moving. Only the last arrival writes the combined case tables.
@@ -211,9 +248,12 @@ def export(c, n):
                 events.extend([(row["started_at_utc"], 1), (row["finished_at_utc"], -1)])
                 if a == ARM:
                     q = row["proposal"]
-                    audit_proposal(q, i)
+                    audit_proposal(q, i, c.p.case, s, row["candidate_id"])
                     audit.append(dict(seed=s, evaluation=i, trained=q["native_surrogate_trained"],
                                       complete=q["n_complete"], k=q["kpls_components"],
+                                      random_fallback=q["random_fallback"],
+                                      random_rejected=(q["fallback"] or {}).get("screened_out", 0),
+                                      random_duplicates=(q["fallback"] or {}).get("duplicates", 0),
                                       refused=len(q["precheck_rejections"]), asks=q["native_asks"],
                                       from_population=q["from_native_population"], candidate_id=row["candidate_id"]))
                 return compact(row)
@@ -238,6 +278,8 @@ def export(c, n):
                 run.table(dest/(name+".csv"), rows)
         report = dict(case=c.p.case, code=c.plan["code"], seeds=seeds, complete20=True,
                       checkpoint=n, arms=ARMS, new_calls=calls(n), peak=peak(events),
+                      random_fallbacks=sum(int(r["random_fallback"]) for r in audit),
+                      native_asks=sum(r["asks"] for r in audit),
                       historical_calls=len(seeds)*(8+5*(n-8)),
                       historical_source=FIVE, paired=tables["external_paired"],
                       independent=tables["external_paired_new"])
@@ -317,9 +359,11 @@ def main(argv=None):
             p, plan = make_plan(base.PHYSICAL, case, code, args.external_python, source)
             c = Campaign(root/f"case{case}", p, plan, read)
             campaigns.append(c)
-            if not args.summarize:
-                c.preflight()
         if args.check:
+            jobs = [(c, s, a, c.preflight, params)
+                    for c, s, a, _, params in slots(campaigns, cores, 8)]
+            x.server.batch(campaigns, jobs, WORKERS)
+            require(not any(c.blocked for c in campaigns), "Failed N8 fits. Inspect isolated.json")
             print("PREFLIGHT PASSED, no physical calls", flush=True)
             return
         if args.run:

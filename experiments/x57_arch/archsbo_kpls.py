@@ -22,7 +22,8 @@ from experiments.x57_arch.archsbo20 import Space, outputs, VERSIONS
 from experiments.x57_arch import r4, hardware
 from experiments.x57_arch.domain import Problem
 from experiments.x57_case_b_formal.model import require
-from experiments.x57_arch.kpls_protocol import ARM, MAX_ASKS, components
+from experiments.x57_arch.kpls_protocol import ARM, MAX_ASKS, components, fallback_seed
+from experiments.x57_five_method_paper.baselines import Baseline
 
 
 def exact(p, row):
@@ -87,13 +88,29 @@ class Policy:
         return dict(seed=self.seed, valid=self.valid, trained=bool(infill.was_trained),
                     dim=components(self.valid) if infill.was_trained else None)
 
-    def ask(self):
+    def random_point(self):
+        # Exactly one screened draw from the existing random_search sampler.
+        # Only IDs are excluded. No predictions, parent selection or ranking.
+        stream = fallback_seed(self.p.case, self.seed, len(self.seen)+1)
+        sampler = Baseline(self.p, self.seed, [], self.seen, genetic=False)
+        sampler.rng = np.random.Generator(np.random.PCG64(np.random.SeedSequence(stream)))
+        draw = sampler.propose(1)[0]
+        point = draw["candidate"]
+        x, active = self.schema.correct_x(np.asarray([self.schema.encode(point)]))
+        require(self.schema.decode(x[0]) == point and draw["candidate_id"] not in self.seen
+                and max(self.p.precheck(point).values()) <= 0, "Invalid random fallback")
+        details = dict(stream=stream, candidate_id=draw["candidate_id"],
+                       screened_out=draw["proposal"]["precheck_rejections"],
+                       duplicates=draw["proposal"]["duplicate_draws"])
+        return point, Population.new(X=x, is_active=active), details
+
+    def ask(self, on_gate=None):
         n = len(self.seen)
         require(self.pending is None and n == self.opt.evaluator.n_eval and n < 64, "Wrong ask")
         self.p.verify_frozen()
         infill = self.opt.infill_obj
         k = configure(infill, self.valid)
-        rejected = []
+        rejected, fallback = [], None
         for attempt in range(1, MAX_ASKS + 1):
             before = monotonic()
             pop = self.opt.ask()
@@ -116,14 +133,20 @@ class Policy:
             if key in self.seen or bad:
                 rejected.append(dict(candidate_id=key, failed=bad, duplicate=key in self.seen))
                 print("GATE", n+1, attempt, rejected[-1], flush=True, file=sys.stderr)
+                if on_gate is not None:
+                    on_gate(dict(evaluation=n+1, gate_attempt=attempt, **rejected[-1]))
                 continue
             pop.set("X", x, "is_active", mask)
-            self.pending = (point, pop)
-            return dict(candidate=point, phase=ARM, proposal=dict(
-                charged_before=n, n_complete=self.valid, kpls_components=k,
-                native_surrogate_trained=bool(infill.was_trained), native_asks=attempt,
-                precheck_rejections=rejected, from_native_population=False))
-        raise RuntimeError(f"Seed {self.seed} N{n+1}: {MAX_ASKS} rejected native outputs; no fallback")
+            break
+        else:
+            point, pop, fallback = self.random_point()
+            print("RANDOM_FALLBACK", n+1, fallback, file=sys.stderr, flush=True)
+        self.pending = (point, pop)
+        return dict(candidate=point, phase=ARM, proposal=dict(
+            charged_before=n, n_complete=self.valid, kpls_components=k,
+            native_surrogate_trained=bool(infill.was_trained), native_asks=attempt,
+            precheck_rejections=rejected, from_native_population=False,
+            random_fallback=fallback is not None, fallback=fallback))
 
     def tell(self, row):
         require(self.pending is not None and row["candidate"] == self.pending[0], "Pending point mismatch")
@@ -158,16 +181,22 @@ def serve():
             print(json.dumps(dict(deps=deps, checks=checks)), file=stream, flush=True)
             return
         policy = Policy(p, msg["seed"], msg["initial"])
+
+        def report(data):
+            print(json.dumps(data, allow_nan=False), file=stream, flush=True)
+
+        report(dict(seed=policy.seed, ready=True))
         for line in sys.stdin:
             req = json.loads(line)
             require(req["seed"] == policy.seed, "Cross-seed data")
             if req["previous"] is not None:
                 policy.tell(req["previous"])
+            require(req["slot"] == len(policy.seen)+int(req["ask"]), "Wrong decision position")
             before = monotonic()
-            result = policy.ask() if req["ask"] else None
+            result = policy.ask(report) if req["ask"] else None
             if result:
-                print("ASK_SECONDS", len(policy.seen)+1, monotonic()-before, file=sys.stderr, flush=True)
-            print(json.dumps(result, allow_nan=False), file=stream, flush=True)
+                print("ASK_SECONDS", req["slot"], monotonic()-before, file=sys.stderr, flush=True)
+            report(result)
 
 
 if __name__ == "__main__":

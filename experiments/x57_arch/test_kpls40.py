@@ -107,7 +107,8 @@ class Protocol(unittest.TestCase):
                             candidate_id=key, started_at_utc=t*2, finished_at_utc=t*2+1,
                             proposal=dict(charged_before=i-1, n_complete=i-1,
                                           kpls_components=z.components(i-1), native_surrogate_trained=True,
-                                          native_asks=1, from_native_population=False, precheck_rejections=[]))
+                                          native_asks=1, from_native_population=False, random_fallback=False,
+                                          fallback=None, precheck_rejections=[]))
 
             def line(s, a, i):
                 return (json.dumps(dict(key=f"case{case}/{s}/{a}/{i:03d}", row=row(s, a, i)))+"\n").encode()
@@ -126,13 +127,24 @@ class Protocol(unittest.TestCase):
                 def verified(root, p, plan, s, a, i):
                     self.assertEqual(a, z.ARM)
                     self.assertGreaterEqual(i, 9)
-                    return row(s, a, i)
+                    record = row(s, a, i)
+                    if (s, i) == (seed, 10):
+                        record["proposal"].update(
+                            native_asks=100, random_fallback=True,
+                            precheck_rejections=[dict(duplicate=True, failed=[])]*100,
+                            fallback=dict(stream=z.fallback_seed(case, s, i),
+                                          candidate_id=record["candidate_id"], screened_out=1, duplicates=0))
+                    return record
                 with patch.object(z.run, "verified", verified):
                     z.export(c, 16)
                     z.export(c, 16)
                     z.export(c, 64)
                 out = c.out/"all20-n64"
                 self.assertEqual(z.base.read(out/"report.json")["new_calls"], 1120)
+                self.assertEqual(z.base.read(out/"report.json")["random_fallbacks"], 1)
+                with (out/"archsbo_audit.csv").open() as f:
+                    flagged = [r for r in csv.DictReader(f) if r["random_fallback"] == "True"]
+                    self.assertEqual([(r["evaluation"], r["refused"]) for r in flagged], [("10", "100")])
                 with (out/"external_checkpoints.csv").open() as f:
                     self.assertEqual(len(list(csv.DictReader(f))), 480)
                 with gzip.open(out/"calls.jsonl.gz") as f:
@@ -184,7 +196,105 @@ class Native(unittest.TestCase):
             pol.tell(x.arch_input(policies.fixture(p, seed, z.ARM, 9, pick, False)))
             self.assertEqual(tell.call_count, 1)
             self.assertEqual(pol.opt.evaluator.n_eval, 9)
-        with patch.object(native, "MAX_ASKS", 2), patch.object(p, "precheck", return_value={"test": 1}):
-            with self.assertRaisesRegex(RuntimeError, "no fallback"):
-                pol.ask()
-        self.assertEqual(pol.opt.evaluator.n_eval, 9)
+
+
+    def test_fallback_on_100th_refusal_only(self):
+        from contextlib import redirect_stderr
+        from . import archsbo_kpls as native
+        import numpy as np
+        for case in "AB":
+            p, plan = x.server.make_plan(FROZEN, case, "fixture", 40)
+            seed = z.OLD[0]
+            rows = []
+            for i, point in enumerate(plan["rosters"][str(seed)]["points"], 1):
+                row = policies.fixture(p, seed, "shared", 4, dict(candidate=point, phase="initial", proposal={}), True)
+                rows.append(x.arch_input(dict(row, evaluation=i)))
+            pol = native.Policy(p, seed, rows)
+            expected, _, provenance = pol.random_point()
+            # Warm up the real native state. Repeat a known ID to force 100
+            # rejections without spending 100 expensive searches in this test.
+            pol.opt.ask()
+            duplicate = native.Population.new(X=np.array([pol.schema.encode(rows[0]["candidate"])]))
+            with redirect_stderr(io.StringIO()), patch.object(pol.opt, "ask", return_value=duplicate) as ask, \
+                    patch.object(pol.opt, "tell", wraps=pol.opt.tell) as tell:
+                pick = pol.ask()
+                self.assertEqual(ask.call_count, 100)
+                self.assertEqual(pol.opt.evaluator.n_eval, 8)
+                tell.assert_not_called()
+                q = pick["proposal"]
+                self.assertTrue(q["random_fallback"])
+                self.assertEqual(q["fallback"], provenance)
+                self.assertEqual(pick["candidate"], expected)
+                key = p.space.key(p.candidate_class(**expected))
+                z.audit_proposal(q, 9, case, seed, key)
+                with self.assertRaises(ValueError):
+                    z.audit_proposal(q, 9, case, seed+1, key)
+                self.assertNotIn(key, pol.seen)
+                row = policies.fixture(p, seed, z.ARM, 9, pick, False)
+                if case == "B":
+                    row = x.r4.objective(row)
+                pol.tell(x.arch_input(row))
+                self.assertEqual(tell.call_count, 1)
+                self.assertEqual(pol.opt.evaluator.n_eval, 9)
+                self.assertIn(key, pol.seen)
+            with patch.object(pol, "random_point", side_effect=AssertionError("Sticky fallback")):
+                normal = pol.ask()
+                self.assertFalse(normal["proposal"]["random_fallback"])
+                z.audit_proposal(normal["proposal"], 10)
+            # On a second cold policy, the last allowed native proposal passes.
+            pol = native.Policy(p, seed, rows)
+            pol.opt.ask()
+            legal = native.Population.new(X=np.array([pol.schema.encode(expected)]))
+            with redirect_stderr(io.StringIO()), patch.object(pol.opt, "ask", side_effect=[duplicate]*99+[legal]), \
+                    patch.object(pol, "random_point", side_effect=AssertionError("Early fallback")):
+                q = pol.ask()["proposal"]
+                self.assertEqual(q["native_asks"], 100)
+                self.assertFalse(q["random_fallback"])
+                z.audit_proposal(q, 9)
+
+class Watchdog(unittest.TestCase):
+    def test_hang_without_reply(self):
+        with TemporaryDirectory() as tmp:
+            script = Path(tmp)/"sleep.py"
+            script.write_text("import time\ntime.sleep(60)\n")
+            with self.assertRaises(z.watch.OptimizerTimeout):
+                with z.watch.service(script, sys.executable, Path(tmp)/"err", {"seed": 1}, None,
+                                     idle=.25, slot=2):
+                    self.fail("Hung seed passed preflight")
+
+    def test_continuous_rejection_and_next_step(self):
+        with TemporaryDirectory() as tmp:
+            script = Path(tmp)/"reject.py"
+            script.write_text("""import json, sys
+json.loads(input())
+print('{"ready":true}')
+assert json.loads(input())["ask"]
+for i in range(1, 101):
+    print(json.dumps(dict(gate_attempt=i, evaluation=9)))
+print('{"random_fallback":true}')
+assert json.loads(input())["previous"] == "settled"
+print('{"candidate":1}')
+""")
+            seen = []
+            with z.watch.service(script, sys.executable, Path(tmp)/"err", {"seed": 1},
+                                 seen.append, idle=3, slot=5) as (ready, ask):
+                self.assertTrue(ready["ready"])
+                self.assertTrue(ask({"ask": True}, 9)["random_fallback"])
+                self.assertEqual(ask({"ask": True, "previous": "settled"}, 10)["candidate"], 1)
+                self.assertEqual(len(seen), 100)
+
+    def test_slow_ask_with_progress_still_has_deadline(self):
+        with TemporaryDirectory() as tmp:
+            script = Path(tmp)/"slow.py"
+            script.write_text("""import json, time
+input()
+print('{"ready":true}')
+input()
+for i in range(1, 101):
+    print(json.dumps(dict(gate_attempt=i, evaluation=9)))
+    time.sleep(.1)
+""")
+            with self.assertRaises(z.watch.OptimizerTimeout):
+                with z.watch.service(script, sys.executable, Path(tmp)/"err", {"seed": 1},
+                                     lambda _: None, idle=2, slot=.6) as (_, ask):
+                    ask({"ask": True}, 9)
