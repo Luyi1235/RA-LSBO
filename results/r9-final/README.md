@@ -1,16 +1,35 @@
 # RA-LSBO · R9 最终实验结果
 
+**[20 种子外部对比 · 五算法 N64](external20-five/README.md)** 已归档。两个算例共 200 条完整轨迹，含原 6 个开发种子和 14 个新增独立种子。ArchSBO 完成后另行补充，当前表格与排名仅涵盖五种算法。
+
 **Case B 正式消融继续采用旧 A1。** 新 A1 的 N64 补充实验已单独归档，暂不纳入 Case B 正式消融的统计、排名和结论。Case A 的既有结果保持原样。
 
 | 算例 | 实验与归档 | 主指标 | 状态 |
 |---|---|---|---|
-| Case A | [外部算法对比](case-a-external/README.md) | 任务储能消耗 Wh，越低越好 | **已完成 N64** |
+| Case A + B | [外部对比 · 20 种子](external20-five/README.md) | 能耗 ↓ 与运输效用 ↑ | **五算法 N64 已归档** |
+| Case A | [外部对比 · 原 6 种子](case-a-external/README.md) | 任务储能消耗 Wh，越低越好 | **已完成 N64** |
 | Case A | [消融实验 · 新 A1](case-a-ablation/README.md) | 任务储能消耗 Wh，越低越好 | **已完成 N64** |
-| Case B | [外部算法对比](case-b-external/README.md) | 运输效用，越高越好 | **已完成 N64** |
+| Case B | [外部对比 · 原 6 种子](case-b-external/README.md) | 运输效用，越高越好 | **已完成 N64** |
 | Case B | [正式消融 · 旧 A1](case-b-ablation-old-a1/README.md) | 运输效用，越高越好 | **已完成 N64** |
 | Case B | [补充实验 · 新 A1](case-b-ablation-new-a1/README.md) | 运输效用，越高越好 | **N64 已归档，仅作补充** |
 
-## 论文图表与复现
+## 外部对比 · 20 种子
+
+各方法在 N64 的最佳可行值按 20 个种子取均值。RA-LSBO 在 Case A 的 18 个种子和 Case B 的全部 20 个种子上排名第一。表中胜负以 RA-LSBO 为准，均无平局。
+
+| 方法 | Case A 能耗 Wh ↓ | 胜 / 负 | Case B 运输效用 ↑ | 胜 / 负 |
+|---|---:|---:|---:|---:|
+| **RA-LSBO** | **42,620.39** | — | **1.81993** | — |
+| 在线 logCEI | 44,657.63 | 20 / 0 | 1.71837 | 20 / 0 |
+| SCBO 适配版 | 45,291.33 | 20 / 0 | 1.68578 | 20 / 0 |
+| 混合变量 GA | 44,855.74 | 18 / 2 | 1.64896 | 20 / 0 |
+| 随机搜索 | 45,570.28 | 20 / 0 | 1.64391 | 20 / 0 |
+
+只计新增的 14 个独立种子，RA-LSBO 分别在 **12/14** 和 **14/14** 个种子上排名第一。将 RA-LSBO 的 N32 与同种子四个基线中最好的 N64 比较，全 20 种子中严格胜出的次数分别为 **15/20** 和 **20/20**。该比较衡量物理评价预算，包含 8 个共享初始点。
+
+[分组统计与复核说明](external20-five/README.md) · [Case A 检查点](external20-five/archive/caseA/external_checkpoints.csv) · [Case B 检查点](external20-five/archive/caseB/external_checkpoints.csv) · [Case B 原始能效](external20-five/archive/caseB/raw_checkpoints.csv) · [完整归档](external20-five/archive/) · [SHA-256 清单](external20-five/archive/SHA256SUMS.txt)
+
+## 论文图表与复现 · 原 6 种子
 
 [论文图表方案与英文图注](paper/README.md) · [18 项文献与图表依据](paper/literature.md) · [主结果表 PDF](paper/preview/tables.pdf) · [LaTeX 源码](paper/preview/tables.tex) · [工作机复现](paper/reproduce.md) · [精简绘图包](paper/R9-plot-kit.zip)
 
@@ -29,9 +48,9 @@
 | **旧 A1，Case B 正式消融** | `no_partial_energy` | 屏蔽截断能量数值，仍使用已核验的截断事件 |
 | **新 A1，Case A 消融与 Case B 补充实验** | `complete_observations_only` | 只计预算和去重，所有学习仅使用完整评价，包括完整但违反约束的设计 |
 
-A2 将风险建模限制在构型分支内。A3 移除任务到达分类头。各组使用相同的 6 个种子，每个种子共享 8 次初始评价，之后各自顺序评价 56 次。调度上限为 47,000 Wh。
+A2 将风险建模限制在构型分支内。A3 移除任务到达分类头。各消融组使用相同的 6 个种子，每个种子共享 8 次初始评价，之后各自顺序评价 56 次。调度上限为 47,000 Wh。
 
-## 两组外部算法对比
+## 两组外部算法对比 · 原 6 种子
 
 **在 N32、N48 和 N64 三个检查点，RA-LSBO 在两个算例的每个种子上均优于全部四个外部算法。** 按 N64 六个种子的均值，两个算例中最接近的外部方法都是在线 logCEI。与它相比，RA-LSBO 在 Case A 平均节省 1,643 Wh，在 Case B 的运输效用平均增加 0.08110。
 
@@ -58,7 +77,7 @@ A2 将风险建模限制在构型分支内。A3 移除任务到达分类头。�
 | A2 | 43,608.5 | 1,139.2 | +2.58% | 6 / 0 | 265 | 5 |
 | A3 | 42,608.5 | 1,008.5 | +0.30% | 2 / 4 | 282 | 0 |
 
-## 服务器数据核验
+## 服务器数据核验 · 原 6 种子
 
 [服务器原始归档](https://github.com/Luyi1235/RA-LSBO/tree/71d4cc4eb906c6ee7b09932531dc6a921fee7e5d) · [实验代码](https://github.com/Luyi1235/RA-LSBO/tree/60d3d4ef8a609570c86dbb45b77642a6c0e1e701) · [运行清单](publication.json)
 
