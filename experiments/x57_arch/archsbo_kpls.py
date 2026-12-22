@@ -43,6 +43,34 @@ def configure(infill, valid):
     return model.options["n_comp"]
 
 
+def guard_zero_constraints(model, names):
+    """SMT 2.14.1 mixed KPLS: a zero response has no identifiable length scale.
+
+    SBArchOpt builds fresh independent KPLS objects for every training matrix.
+    Leave theta at its supplied initialization for exactly zero constraints only.
+    Never alter the objective, the template, training data or the constraint set.
+    """
+    set_values = model.set_training_values
+    model.zero_constraints = []
+
+    def set_training_values(xt, yt, *args, **kwargs):
+        result = set_values(xt, yt, *args, **kwargs)
+        model.zero_constraints = []
+        if len(yt) < 2:
+            return result
+        require(len(model._models) == yt.shape[1] == 1+len(names), "Unexpected output mapping")
+        for j, name in enumerate(names, 1):
+            if np.all(yt[:, j] == 0.0):
+                column = model._models[j]
+                require(isinstance(column, KPLS), "Expected native KPLS")
+                column.options["hyper_opt"] = "NoOp"
+                model.zero_constraints.append(name)
+                print("ZERO_CONSTRAINT_NOOP", name, len(yt), file=sys.stderr, flush=True)
+        return result
+
+    model.set_training_values = set_training_values
+
+
 class Policy:
     def __init__(self, p, seed, rows):
         self.p, self.seed, self.schema = p, seed, Space(p)
@@ -64,6 +92,7 @@ class Policy:
         self.opt.evaluator.n_eval = 8
         self.opt.tell(infills=initial)
         configure(self.opt.infill_obj, self.valid)
+        guard_zero_constraints(self.opt.infill_obj.surrogate_model, tuple(p.required_constraints))
 
     def accept(self, row, arm, i):
         x = row["candidate"]
@@ -86,6 +115,7 @@ class Policy:
         require(len(infill.x_train) == self.valid and infill.was_trained == (self.valid >= 2),
                 "Wrong N8 training set")
         return dict(seed=self.seed, valid=self.valid, trained=bool(infill.was_trained),
+                    zero_constraints=infill.surrogate_model.zero_constraints,
                     dim=components(self.valid) if infill.was_trained else None)
 
     def random_point(self):
@@ -144,6 +174,7 @@ class Policy:
         self.pending = (point, pop)
         return dict(candidate=point, phase=ARM, proposal=dict(
             charged_before=n, n_complete=self.valid, kpls_components=k,
+            zero_constraints=infill.surrogate_model.zero_constraints,
             native_surrogate_trained=bool(infill.was_trained), native_asks=attempt,
             precheck_rejections=rejected, from_native_population=False,
             random_fallback=fallback is not None, fallback=fallback))

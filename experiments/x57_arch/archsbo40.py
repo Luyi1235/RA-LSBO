@@ -33,9 +33,9 @@ def calls(n):
     return len(SEEDS)*(n-8)
 
 
-def archive():
+def archive(repository=ROOT):
     def read(name):
-        return subprocess.check_output(["git", "-C", str(ROOT), "cat-file", "blob",
+        return subprocess.check_output(["git", "-C", str(repository), "cat-file", "blob",
                                         f"{FIVE}:{SHELF}/{name}"])
     manifest = read("SHA256SUMS.txt")
     require(hashlib.sha256(manifest).hexdigest() == MANIFEST, "Changed five-method manifest")
@@ -233,7 +233,7 @@ class Campaign(run.Campaign):
                     self.exports[n] = export(self, n)
 
 
-def export(c, n):
+def export(c, n, source_for=None):
     """Revalidate receipts on disk. Only the new charged calls enter the gzip ledger."""
     seeds = SEEDS
     target = c.out/f"all20-n{n}"
@@ -242,7 +242,8 @@ def export(c, n):
         dest = Path(tmp)
         with gzip.GzipFile(str(dest/"calls.jsonl.gz"), "wb", mtime=0) as ledger:
             def paid(s, a, i):
-                row = run.verified(c.out, c.p, c.plan, s, a, i)
+                folder, origin = (c.out, c.plan) if source_for is None else source_for(s)
+                row = run.verified(folder, c.p, origin, s, a, i)
                 x.audit_row(c.plan, row, s, a, i)
                 ledger.write((json.dumps(row, allow_nan=False, sort_keys=True)+"\n").encode())
                 events.extend([(row["started_at_utc"], 1), (row["finished_at_utc"], -1)])
@@ -251,6 +252,7 @@ def export(c, n):
                     audit_proposal(q, i, c.p.case, s, row["candidate_id"])
                     audit.append(dict(seed=s, evaluation=i, trained=q["native_surrogate_trained"],
                                       complete=q["n_complete"], k=q["kpls_components"],
+                                      zero_constraints=",".join(q.get("zero_constraints", [])),
                                       random_fallback=q["random_fallback"],
                                       random_rejected=(q["fallback"] or {}).get("screened_out", 0),
                                       random_duplicates=(q["fallback"] or {}).get("duplicates", 0),
@@ -284,6 +286,8 @@ def export(c, n):
                       historical_source=FIVE, paired=tables["external_paired"],
                       independent=tables["external_paired_new"])
         require(0 < report["peak"] <= c.plan["workers"], "Unexpected concurrency")
+        if "recovery" in c.plan:
+            report["recovery"] = c.plan["recovery"]
         base.write(dest/"plan.json", c.plan)
         base.write(dest/"report.json", report)
         manifest = "".join(f"{sha256(f)}  {f.name}\n" for f in sorted(dest.iterdir()))
