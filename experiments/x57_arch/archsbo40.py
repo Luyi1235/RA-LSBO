@@ -233,7 +233,7 @@ class Campaign(run.Campaign):
                     self.exports[n] = export(self, n)
 
 
-def export(c, n, source_for=None):
+def export(c, n, source_for=None, *, source_at=None):
     """Revalidate receipts on disk. Only the new charged calls enter the gzip ledger."""
     seeds = SEEDS
     target = c.out/f"all20-n{n}"
@@ -242,7 +242,10 @@ def export(c, n, source_for=None):
         dest = Path(tmp)
         with gzip.GzipFile(str(dest/"calls.jsonl.gz"), "wb", mtime=0) as ledger:
             def paid(s, a, i):
-                folder, origin = (c.out, c.plan) if source_for is None else source_for(s)
+                if source_at is not None:
+                    folder, origin = source_at(s, i)
+                else:
+                    folder, origin = (c.out, c.plan) if source_for is None else source_for(s)
                 row = run.verified(folder, c.p, origin, s, a, i)
                 x.audit_row(c.plan, row, s, a, i)
                 ledger.write((json.dumps(row, allow_nan=False, sort_keys=True)+"\n").encode())
