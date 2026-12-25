@@ -19,7 +19,8 @@ from ra_lsbo.x57_energy_stop import verified_stop, STATUS
 from ra_lsbo.x57_residual import RiskPolicy, STALL
 from ra_lsbo.risk_core.staged import EPS, intercept, shifted
 from .staged_energy import Energy
-from .policies import ARMS, COMPLETE, require
+from .policies import ARMS, COMPLETE, NO_PROCESS, require
+from .process_gate import ShadowEnergyMixin, ShadowReachMixin, check_decision_trace
 from . import r4
 
 
@@ -59,6 +60,14 @@ class Reach(CompletionPosterior):
 
     def raw(self,candidates):
         return super()._log_probability(self.features(candidates)).exp().clamp(EPS,1.-EPS)
+
+
+class ShadowEnergy(ShadowEnergyMixin, Energy):
+    pass
+
+
+class ShadowReach(ShadowReachMixin, Reach):
+    pass
 
 
 class Margin:
@@ -171,13 +180,15 @@ class Policy(RiskPolicy):
     reach=None
 
     def completion_factory(self,*args,**kwargs):
-        self.reach=Reach(*args,**kwargs)
+        factory = ShadowReach if self.shadow_process else Reach
+        self.reach=factory(*args,**kwargs)
         return self.reach
 
     def __init__(self,space,quota,arm):
         super().__init__(space,False,quota)
         self.branch_only=arm==ARMS[2]
         self.completion_off=arm==ARMS[3]
+        self.shadow_process=arm==NO_PROCESS
         self.neutral=Neutral()
 
     def apply(self,native,rep,bounds,models,diagnostics=None):
@@ -220,7 +231,8 @@ class Engine(MultiRisk):
         self.accepted=self.optimizer.accepted
 
     def _fit_energy(self,rep,bounds):
-        self.energy=Energy(rep,[o.candidate for o in self.optimizer.observations],
+        factory = ShadowEnergy if getattr(self.optimizer.risk_policy,"shadow_process",False) else Energy
+        self.energy=factory(rep,[o.candidate for o in self.optimizer.observations],
                            self.history,self.seed,bounds,self.variant)
         return self.energy
 
@@ -267,6 +279,23 @@ class Engine(MultiRisk):
         # 'completion' in the additive audit is the incremental log correction only.
         factor=math.exp(end["effects"]["completion"]["log_value"])
         pe=info["prediction"]["p_usable_energy"]
+        if policy.shadow_process:
+            check_decision_trace(trace)
+            require(pe == 1.0 and factor == 1.0 and not policy.completion_off
+                    and not policy.branch_only and not fit["complete_only"],"Invalid process gate")
+            # '1' is a decision multiplier. Never report it as a forecast.
+            trace["process_risk_used"] = False
+            info["applied_process_weight"] = 1.0
+            info["risk_mode"] = "process_forecast_audit_only"
+            with torch.no_grad():
+                pe = self.energy.forecast_log_probability(x).exp().item()
+            info["prediction"]["p_usable_energy"] = pe
+            if "engineering_probabilities" in info["prediction"]:
+                info["prediction"]["engineering_probabilities"]["usable_energy"] = pe
+            if "p_usable_energy" in info:
+                info["p_usable_energy"] = pe
+            if "engineering_log_probability" in info:
+                info["decision_log_engineering_without_process"] = info["engineering_log_probability"]
         reach=pooled=None
         expected=pe
         if not policy.completion_off and policy.reach is not None:
@@ -276,6 +305,12 @@ class Engine(MultiRisk):
                 logp,lr,_,binary=self.energy.joint(x,raw.log())
                 expected,pooled,reach=(value.exp().item() for value in (logp,lr,binary))
                 require(expected<=pooled+1.e-9,"Inconsistent event order")
+        if policy.shadow_process:
+            require(0. < pe <= 1. and 0. <= expected <= 1.,"Invalid shadow forecast")
+            info["shadow_process_forecast"] = dict(energy=pe, reach=pooled, projected=expected,
+                                                   correction=expected/pe)
+            # The prediction is counterfactual, while trace effects are applied scores.
+            factor = expected/pe
         joint=pe*factor
         require(math.isclose(joint,expected,abs_tol=1.e-7) and joint<=1.+1.e-9,
                 "Inconsistent conditional risk")

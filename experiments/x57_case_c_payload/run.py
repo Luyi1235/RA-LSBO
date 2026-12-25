@@ -156,7 +156,7 @@ def validate(task, raw, audit, constraints, expected):
                 prefix_segments=len(segments), mass=record, feedback=feedback)
 
 
-def evaluate(out, task, required, expected, stop, *, entry=ENTRY, validator=None):
+def evaluate(out, task, required, expected, stop, *, entry=ENTRY, validator=None, supervisor_timeout=None):
     from experiments.x57_five_method_paper.durable import locked
     if stop.is_set():
         return
@@ -174,7 +174,8 @@ def evaluate(out, task, required, expected, stop, *, entry=ENTRY, validator=None
                 subprocess.run([sys.executable, "-B", "-u", "-X", "faulthandler",
                                 str(entry), "--worker", str(folder)], cwd=PHYSICAL, check=True,
                                stdout=log, stderr=subprocess.STDOUT,
-                               timeout=task["config"]["runtime"]["timeout_seconds"])
+                               timeout=(task["config"]["runtime"]["timeout_seconds"]
+                                        if supervisor_timeout is None else supervisor_timeout))
         with locked(folder / "worker.lock"):
             started = read(folder / "started.json")
             require(started["request_hash"] == digest(task), "Mismatched receipt")

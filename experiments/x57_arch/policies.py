@@ -17,6 +17,8 @@ CRUISE_COMMON=("wing_area","aspect_ratio","payload_kg")
 ARMS=(METHOD,"no_partial_energy","local_risk","no_risk_head")
 EXTERNAL=model.ARMS[1:]
 COMPLETE="complete_observations_only"
+# Historical ARMS[3] remains replayable. Do not expand old run manifests.
+NO_PROCESS="no_process_risk_decision"
 
 
 def validate(task,raw,audit,constraints,checks,*,isolate=False):
@@ -161,7 +163,11 @@ def _policy(p,arm,seed,initial,folder):
 
 
 def policy(p,arm,seed,initial,folder):
-    if getattr(p,"r4",False) and arm in (*ARMS,COMPLETE):
+    if arm == NO_PROCESS:
+        require(getattr(p,"r4",False) and getattr(p,"r9",False) and getattr(p,"boundary",False)
+                and not getattr(p,"joint_improvement",False) and not getattr(p,"cbob",False),
+                "Process decision ablation requires the frozen R9 policy")
+    if getattr(p,"r4",False) and arm in (*ARMS,COMPLETE,NO_PROCESS):
         if arm==COMPLETE:
             require(p.case=="A" and getattr(p,"r9",False),"Complete-only control requires Case A R9")
             from .r4_policy import CompleteArm as Arm
@@ -231,7 +237,7 @@ def smoke(p,points,arm,cold,tmp):
     keys=[]
     for pos in (9,10):
         pick=state.ask()
-        if (p.revision or getattr(p,"r9",False)) and arm in (*ARMS,COMPLETE):
+        if (p.revision or getattr(p,"r9",False)) and arm in (*ARMS,COMPLETE,NO_PROCESS):
             q=pick["proposal"]
             if arm!="no_risk_head" and not getattr(p,"r4",False):
                 require(q["engineering_energy_fit"]["cruise_axes"]==len(p.space.continuous),
@@ -261,6 +267,12 @@ def smoke(p,points,arm,cold,tmp):
                     fit=q["engineering_energy_fit"]
                     require(len(fit["cruise_subspace"])==3 and fit["dispatch_cap_Wh"]==p.dispatch_cap_Wh,
                             "Wrong response geometry or cap")
+            if arm == NO_PROCESS:
+                from .process_gate import check_decision_trace
+                check_decision_trace(q["risk_audit"])
+                require(q["risk_audit"]["process_risk_used"] is False and
+                        q["risk_training_rows"] > 0 and not q["risk_audit"]["completion_off"]
+                        and q["applied_process_weight"] == 1.0, "R9 A3 gate not active")
             if arm==COMPLETE:
                 require(q["training_rows"]==pos-3 and q["charged_before"]==pos-1
                         and q["risk_training_rows"]==pos-3 and not q["engineering_energy_fit"]["n_prefix"],
@@ -279,7 +291,7 @@ def serve():
     with redirect_stdout(sys.stderr),TemporaryDirectory(prefix="x57-mda-") as tmp:
         msg=json.loads(sys.stdin.readline())
         arm,seed=msg["arm"],msg["seed"]
-        if arm in (*ARMS,COMPLETE,*model.EXTERNAL):
+        if arm in (*ARMS,COMPLETE,NO_PROCESS,*model.EXTERNAL):
             import torch
             torch.set_num_threads(1)
             torch.set_num_interop_threads(1)

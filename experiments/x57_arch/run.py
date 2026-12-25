@@ -487,7 +487,8 @@ class Campaign(core.Campaign):
             # A per-call event keeps such a failure local to the affected history.
             receipt=base.evaluate(parent,task,self.p.required_constraints,expected(self.p.base,task),
                                   Event() if self.isolate else self.stop,entry=ENTRY,
-                                  validator=partial(validate,isolate=True) if self.isolate else validate)
+                                  validator=partial(validate,isolate=True) if self.isolate else validate,
+                                  **getattr(self, "supervisor_options", {}))
             row=checked_record(self.plan,task,pick,receipt,base.read(folder/"response.json"),folder)
             row["response_sha256"]=sha256(folder/"response.json")
         core.pin(folder/"row.json",row)
