@@ -1,5 +1,11 @@
 # RA-LSBO · R9 最终实验结果
 
+## 正式解析算例 v0.4
+
+[模型与任务依据](analytical-v04/MODEL04.md) · [消融与预分析](analytical-v04/README.md) · [汇总](analytical-v04/summary.csv) · [逐种子配对](analytical-v04/paired.csv) · [原始轨迹](analytical-v04/logs/) · [校验清单](analytical-v04/SHA256SUMS)
+
+2026-12-25 冻结。20 个配对种子，N8 共享起点，N64 主终点。100 法定英里任务，起飞滑跑 ≤241 m，越过 50 ft 障碍的总距离 ≤448 m，可用能量 47 kWh。完整方法最优可行时间中位数 47.036 min，对 A1、A2、A3 分别为 19 胜 1 负、12 胜 8 负和 20 胜 0 负。A2 的配对符号检验 p = 0.503。Sobol 是消融参考，外部对比另行归档。v0.3 仅作同种子版本对照。
+
 **[20 种子正式消融 · A1/A2/A3 与 RA-LSBO](ablation20/README.md)** 已归档。含原 6 个和新增 14 个种子，保留两组的独立统计与逐种子结果。
 
 **[20 种子外部对比 · 五算法 N64](external20-five/README.md)** 已归档。两个算例共 200 条完整轨迹，含原 6 个开发种子和 14 个新增独立种子。ArchSBO 完成后另行补充，当前表格与排名仅涵盖五种算法。
