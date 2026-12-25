@@ -6,13 +6,15 @@
 
 *Risk-Aware Latent-Space Bayesian Optimization for Hierarchical Mixed-Variable Aircraft Design under Partial Observations*
 
-[当前框架 Word 原件](RA-LSBO小论文框架_导师批注修订版.docx) · [论文撰写交接与章节索引](Handover.md) · [转交写作 Agent 的指令](Handover.md#start)
+[当前框架 Word 原件](RA-LSBO小论文框架_导师批注修订版.docx) · [论文撰写交接与章节索引](Handover.md) · [英文章节写作说明](Writing-Brief.md) · [转交写作 Agent 的指令](Handover.md#start)
 
-当前先撰写第 1 章引言和第 2 章方法论。第 3 至 5 章沿用框架，实验进度、统计结果和结论随证据更新。Word 的选题、结构和行文顺序已确定。公式与实际执行细节以固定代码和回执核验，尤其注意[第 2.5.1 节的排序术语](Handover.md#r9)。
+当前先用英文撰写第 1 章引言和第 2 章方法论，完成英文审读后再翻译为中文。第 3 至 5 章沿用框架，实验进度、统计结果和结论随证据更新。沿用 Word 的题目与方法结构，引言按论证需要增补证据与过渡。公式与实际执行细节以固定代码和回执核验，尤其注意[第 2.5.1 节的排序术语](Handover.md#r9)。
 
 **写作重点**　引言先说明过早固定构型为何可能排除有潜力的方案，再引出统一设计空间中的联合优化，进而讨论有限预算下如何利用部分观测。第 2.4 节与第 4.4.3 节对应[性能–风险双代理架构与正式 A3](A3-Performance-Risk.md)。
 
 ## 资料导航
+
+[第一、二章写作任务](Writing-Brief.md) · [论文写作与审校规范](Writing-Style.md) · [原始资料与批注](Sources/README.md)
 
 | 需要查什么 | 对应文件 |
 |---|---|
