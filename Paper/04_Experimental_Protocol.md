@@ -63,9 +63,10 @@ $$
 | A 正式 A1、B 补充 A1 | `complete_observations_only` | 所有未完成评价对学习和自适应状态的更新 | 计费、去重、完整记录，包括完整不可行记录。全无完整记录时使用筛选冷启动 |
 | B 正式 A1 | `no_partial_energy` | 截断路径的定量能耗贡献 | 经确认的终止事件、完整路径 |
 | 两案 A2 | `local_risk` | 跨完整离散构型分支的风险数据共享 | 分支内风险学习、共同的总体优化框架 |
-| 两案 A3 | `no_risk_head` | 独立的任务到达预测头及相应修正 | 资源模型及其分段信息、其他工程约束和性能模型 |
+| 两案正式 A3 | `no_process_risk_decision` | 过程风险预测对候选、局部搜索及最终选点的作用 | 风险训练与预测记录、性能代理、常规工程约束与真实判定 |
+| 两案旧 A3，仅诊断 | `no_risk_head` | 独立的任务到达预测头及相应修正 | 资源模型及其分段信息、其他工程约束和性能模型 |
 
-[补充消融入口](../experiments/x57_arch/ABLATION14.md)按每案 14 个新增种子、三个消融组安排。84 条新轨迹、4,704 次新增评价是计划值。合并须核对原六种子、共享 N8、相同 RA-LSBO、两案不同 A1、完整回执及检查点。
+[正式 A3 的确认文字](A3-Performance-Risk.md) · [固定运行入口](https://github.com/Luyi1235/RA-LSBO/blob/d460603252fd016c73de1c073f50f2e90ea77fdc/experiments/x57_arch/start_a3_process20.sh)。两案各 20 条轨迹，共 40 个独立物理核心。复用共享 N8，新增 2,240 个评价位。物理子进程等待上限为 3,600 秒，原归档配置为 1,800 秒。保留超时与异常日志。旧 A3 与 A1、A2 的[20 种子归档](https://github.com/Luyi1235/RA-LSBO/tree/a3b1310b49b83af623484fa0ca09a8fa745b7f07/results/r9-final/ablation20)单独保留。
 
 ## 5　统计建议（待审定）
 
