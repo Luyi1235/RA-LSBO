@@ -14,6 +14,8 @@
 
 ## 资料导航
 
+[三个实验的科学分工与解析模型统一协议](Experiment-Roles.md) · 解析模型目前处于设计空间预分析阶段，正式优化尚未启动。
+
 [第一、二章写作任务](Writing-Brief.md) · [论文写作与审校规范](Writing-Style.md) · [原始资料与批注](Sources/README.md)
 
 | 需要查什么 | 对应文件 |
