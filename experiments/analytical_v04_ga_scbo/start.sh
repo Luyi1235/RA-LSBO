@@ -1,0 +1,11 @@
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "${BASH_SOURCE[0]}")"
+work=${R9_WORK:-/mnt/sda/work}
+export V04_V2_RUNS=${V04_V2_RUNS:-"$work/ra-lsbo-analytical-v04/ga-scbo-v2"}
+export PYTHONHASHSEED=0 PYTHONNOUSERSITE=1 PYTHONDONTWRITEBYTECODE=1
+export OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=1 OMP_NUM_THREADS=1 NUMEXPR_NUM_THREADS=1
+export NUMBA_NUM_THREADS=1 BLIS_NUM_THREADS=1 VECLIB_MAXIMUM_THREADS=1
+unset PYTHONPATH
+py=${R9_EXTERNAL:-"$work/ra-lsbo-external20-9b79a77e51/external/bin/python"}
+exec "$py" -B -u launch.py "$@"
