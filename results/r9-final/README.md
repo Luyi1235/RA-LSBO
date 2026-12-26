@@ -8,6 +8,10 @@
 
 ## 解析算例 v0.4
 
+**论文结果已冻结 · 2026-12-26**　[冻结范围、取数链接和校验方法](analytical20/FROZEN.md) · [固定版 N64 主表](https://github.com/Luyi1235/RA-LSBO/blob/9927e2b9735d388c04422f8016e3943510526502/results/r9-final/tables/paper_n64.csv) · [固定版逐种子数据](https://github.com/Luyi1235/RA-LSBO/blob/9927e2b9735d388c04422f8016e3943510526502/results/r9-final/tables/paper_per_seed.csv)
+
+取 `case=v0.4`，种子 530001–530020。外部对比和消融共用原版 RA-LSBO，保留原版 GA 和 SCBO adapted v3。后续候选搜索研究单独保存。
+
 [八算法对比、收敛和兜底核查](analytical20/README.md) · [正式外部数据](sources/analytical-external/) · [冻结模型及消融](analytical-v04/README.md)
 
 ### 外部对比 · N64
