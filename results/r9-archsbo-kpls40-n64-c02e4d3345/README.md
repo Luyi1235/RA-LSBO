@@ -1,0 +1,7 @@
+# X-57 R9 ArchSBO KPLS40: Case A and Case B
+
+Both cases reached N64 on all 20 paired seeds. There are 2,240 unique charged N9–N64 evaluations and 320 shared N8 observations. Eight originally timed-out physical slots required a new attempt at the same point; one timed-out slot admitted its existing valid receipt. These attempts do not add slots to the optimization budget.
+
+Each `case*/all20-n*/` directory has per-seed checkpoints, paired RA-LSBO comparison tables and a proposal audit. The RA-LSBO comparator and shared N8 originate in the frozen five-method reference pinned in `report.json`. Case B includes the raw objective view alongside the formal score. The reported concurrency only counts successful settlement receipts, not abandoned attempts.
+
+The per-seed gzip files under `evidence/` contain the raw selection, request, worker, settlement and solver files, their SHA-256 digests, and source paths. Duplicate solver inputs and locks remain on the source machine. `sources/` and `provenance/` hold the plans, errors, recovery proofs and wrappers. Fixed-code numerical recoveries for seeds 320009, 130363 and 380041 are documented separately from optimizer timeout recoveries. Those ten timeout slots used the approved seeded random fallback, which is distinct from fallback after 100 rejected proposals. Every admitted receipt was checked against its own frozen plan. No experiment was rerun for this publication.
