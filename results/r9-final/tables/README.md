@@ -4,6 +4,8 @@
 
 ## 三案统一取数
 
+解析算例的 SCBO adapted 在 algorithm 列标为 `scbo_local_v3`，X-57 沿用 `scbo_screened_online`。三案的 GA 均沿用 `mixed_variable_ga`。解析 SCBO 的 530007、GA 的 530007 和 530015 未取得可行解，保留行并将 best 留空。
+
 - [N64 论文主表](paper_n64.csv) 共 30 行。case 取 v0.4、A、B，metric 分别为最小化分钟数、最小化 Wh、最大化 R9 运输效用。以 mean 和 sd 为主要统计量。median、q25、q75 保留作补充。原始小数在制表时再舍入。
 - [四个预算的统计表](paper_summary.csv) 共 120 行。[逐种子底表](paper_per_seed.csv) 共 2,400 行，唯一键为 case、method、budget、seed。外部比较取 common 和 external，消融取 common 和 ablation。passive 仅作参照。解析组的种子与 X-57 不匹配，两案之间也不合并目标。
 - 每个种子取截至检查点的最优可行值。按成功种子求算术平均和样本标准差，方差分母为 solved − 1。无可行解的轨迹保留空值，同时列出 solved 和 seeds。在线可行率的分母为全部种子的在线评价位。标准差反映跨种子离散程度。

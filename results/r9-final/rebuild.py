@@ -200,7 +200,11 @@ S=list(range(530001,530021))
 assert meta['seeds']==S and meta['online_evaluations']==7840 and not meta['pending'] and not meta['isolated']
 assert meta['frozen_manifest_sha256']==hashlib.sha256((root/'analytical-v04/SHA256SUMS').read_bytes()).hexdigest()
 labels={'RA':RA,'archsbo_kpls_gate_random100':'ArchSBO','cbob':'CBOB','becbo':'BE-CBO',
-        **{k:names[k] for k in ('logcei_screened_online','scbo_screened_online','mixed_variable_ga','random_search')}}
+        'scbo_local_v3':'SCBO adapted',
+        **{k:names[k] for k in ('logcei_screened_online','mixed_variable_ga','random_search')}}
+assert set(meta['outcomes'])==set(meta['fingerprint_by_arm'])==set(labels)-{'RA'}
+assert meta['code_by_arm']['scbo_local_v3']=='6d3c8bd79bfb05921b018bb388384ae101d6230a'
+assert meta['code_by_arm']['mixed_variable_ga']=='1617d34f1171bd636ba2cb807d95a801a7f482e9'
 progress=read(ext/'tables/progress.csv')
 assert len(progress)==140 and {(r['arm'],int(r['seed'])) for r in progress}=={(k,s) for s in S for k in labels if k!='RA'}
 assert all((r['last_checkpoint'],r['added'],r['pending'])==('64','56','False') for r in progress)

@@ -4,7 +4,7 @@
 
 ## 解析算例
 
-[外部实验](analytical-external/)与来源提交 98fefa53 的目录 Git 标识一致。140 条外部轨迹计 7,840 个新增位，共用 160 个初始观测。20 条完整方法轨迹复用[解析冻结版](../analytical-v04/)。源文件与原统计表保持原样，论文统一表由[复算脚本](../rebuild.py)生成。ArchSBO 兜底计数更正见[审计说明](../analytical20/README.md)。
+[外部对比](analytical-external/) 共 140 条外部轨迹、7,840 次在线评价，共用 160 个初始观测。原始归档 98fefa53 提供 120 条轨迹，含原版 GA 的 20 条。[SCBO v3](https://github.com/Luyi1235/RA-LSBO/tree/6d3c8bd79bfb05921b018bb388384ae101d6230a/experiments/analytical_v04_ga_scbo) 提供其余 20 条轨迹，整体替换初版 SCBO。两批数据的执行记录和代码指纹见[归档说明](analytical-external/README.md)。20 条完整方法轨迹复用[解析冻结版](../analytical-v04/)。论文统一表由[复算脚本](../rebuild.py)生成。ArchSBO 兜底计数更正见[审计说明](../analytical20/README.md)。
 
 ## X-57
 

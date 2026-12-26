@@ -1,12 +1,12 @@
 # 解析算例 v0.4 · 20 种子外部对比
 
-[返回总页](../README.md) · [统一统计](../tables/paper_summary.csv) · [原始逐种子表](../sources/analytical-external/tables/per_seed.csv) · [原始回执](../sources/analytical-external/evidence/) · [冻结方案](https://github.com/Luyi1235/RA-LSBO/blob/1617d34f1171bd636ba2cb807d95a801a7f482e9/experiments/analytical_v04_external/README.md)
+[返回总页](../README.md) · [统一统计](../tables/paper_summary.csv) · [正式逐种子表](../sources/analytical-external/tables/per_seed.csv) · [原始回执](../sources/analytical-external/evidence/) · [初始实验方案](https://github.com/Luyi1235/RA-LSBO/blob/1617d34f1171bd636ba2cb807d95a801a7f482e9/experiments/analytical_v04_external/README.md)
 
-种子 530001–530020。外部七种方法复用对应种子的 N1–N8，各自新增 56 次评价。140 条轨迹均到达 N64，零隔离、零待结算，运行用时 10 小时 20 分 6 秒。40 为并发上限。
+种子 530001–530020。外部七种方法复用对应种子的 N1–N8，各自新增 56 次评价。140 条轨迹均到达 N64，零隔离、零待结算。六种外部方法取自初始批次，SCBO 采用后续单独验证的 20 条轨迹。
 
 ## 最佳可行任务时间 · min，越小越好
 
-下表为均值 ± 样本标准差。GA 在四个检查点均为 18/20。logCEI 在 N16、N32 分别为 19、19，SCBO 在这两处为 18、19。详见[统计表](../tables/paper_summary.csv)。未获得可行解的种子在相应预算下不填目标值。
+下表为均值 ± 样本标准差。GA 在四个检查点均为 18/20。logCEI 在 N16、N32 分别为 19、19，SCBO v3 在四个检查点均为 19/20。详见[统计表](../tables/paper_summary.csv)。未获得可行解的种子在相应预算下不填目标值。
 
 | 方法 | N16 | N32 | N48 | N64 |
 |---|---:|---:|---:|---:|
@@ -15,13 +15,19 @@
 | CBOB | 52.4085 ± 2.5305 | 50.1905 ± 2.2719 | 48.6025 ± 1.3246 | 47.7934 ± 1.3505 |
 | BE-CBO | 51.6074 ± 2.6590 | 49.7689 ± 1.5522 | 49.2626 ± 1.6347 | 48.9413 ± 1.3857 |
 | logCEI | 51.7282 ± 2.5613 | 50.2718 ± 1.9282 | 49.6797 ± 1.5295 | 49.4494 ± 1.7084 |
-| SCBO adapted | 51.3879 ± 2.3131 | 50.6698 ± 1.8857 | 50.2410 ± 1.3675 | 50.1961 ± 1.3180 |
+| SCBO adapted v3 | 51.3784 ± 2.5959 | 49.4082 ± 1.6458 | 48.9474 ± 1.6115 | 48.4397 ± 1.4919 |
 | GA | 51.1477 ± 1.8925 | 50.5969 ± 1.5130 | 50.1459 ± 1.6795 | 49.7908 ± 1.7091 |
 | Random Search | 51.5310 ± 2.2355 | 50.1266 ± 1.1847 | 50.1266 ± 1.1847 | 49.7490 ± 1.2679 |
 
 N64 时 RA-LSBO 的平均任务时间最低，ArchSBO 的组中位数最低。两者的组中位数分别为 47.0356 和 46.9988 min。逐种子计算 ArchSBO 减 RA-LSBO，平均差 20.42 秒，配对差中位数 5.36 秒，RA-LSBO 为 11 胜 9 负。种子 530009 的差值为 353.72 秒，单独留出该种子后其他 19 对的平均差为 2.88 秒。主表保留全部 20 对。结果显示离散程度和在线可行率存在差异，最终性能的配对优势仍有不确定性。
 
 RA-LSBO 在 20 个种子中均比 ArchSBO 获得更多在线可行设计，总计 759 对 413 次。能量早停分别为 305 和 674 次。GA 的 530007、530015 全程未获得可行解，两个种子的在线 56 次均为能量早停。两条轨迹的 112 次在线评价都计入可行率分母。
+
+## 正式版本与配对范围
+
+- **SCBO adapted v3**（`scbo_local_v3`）使用[局部候选生成与并列中心抽取](https://github.com/Luyi1235/RA-LSBO/tree/6d3c8bd79bfb05921b018bb388384ae101d6230a/experiments/analytical_v04_ga_scbo)。初版全局候选池频繁无法提供域内候选，后续在看过初版结果后改用域内直接采样，保留相同的种子、初始化和预算。该版本属于事后修订，采用完整的 20 条轨迹。全部 1,120 次在线选点均从 512 个域内候选中选取，无全局池回退。在线评价中 297 次可行、801 次能量早停、22 次完成后超限。530007 的 64 次评价均早停，任务时间留空，全部 56 次在线评价计入分母。N64 时 RA-LSBO 在共同成功的 19 对中 17 胜、0 平、2 负。
+- **GA**（`mixed_variable_ga`）沿用原版全部 20 条轨迹，后续 GA 试验不参与正式汇总。X-57 的 SCBO 与 GA 保持原始版本。
+- [SCBO v3 原始回执](../sources/analytical-external/evidence/scbo_local_v3.tar.gz) · [单文件校验值](../sources/analytical-external/evidence/scbo_local_v3.sha256) · [来源及代码版本](../sources/versions.json)
 
 ## 外层随机兜底核查
 
@@ -31,10 +37,10 @@ RA-LSBO 在 20 个种子中均比 ArchSBO 获得更多在线可行设计，总�
 | CBOB | 302 | 6 | 56 | 364 |
 | BE-CBO | 520 | 6 | 0 | 526 |
 
-[按种子核查](../tables/analytical_v04_fallbacks.csv) · [原报告](../sources/analytical-external/report.json) · [环境日志](../sources/analytical-external/logs/)
+[按种子核查](../tables/analytical_v04_fallbacks.csv) · [归档报告](../sources/analytical-external/report.json) · [环境日志](../sources/analytical-external/logs/)
 
 ArchSBO 把随机兜底写入 random_fallback。原报告的通用 fallback_reasons 未统计这一字段。逐项核对后，188 次均有 100 个被拒提案，均已计费。19 个最终最佳点来自原生提案，1 个来自共享初始化。结果按原协议保留全部计费点。BE-CBO 的外层兜底比例较高，比较结论适用于此次完整适配协议。环境日志记录了旧 GPyTorch 对 scikit-learn 的版本要求与安装版本不同，运行已完成，复现时保留版本说明。
 
 ## 统计口径
 
-原始检查点表保留预设的中位数与四分位数。汇总页按三案统一展示均值和样本标准差，描述性分析同时给出两种统计量。配对检验的 p 值未经多重比较校正。各预算仅用该预算内的观测，未重新优化或重选种子。
+原始检查点表保留预设的中位数与四分位数。汇总页按三案统一展示均值和样本标准差，描述性分析同时给出两种统计量。配对检验的 p 值未经多重比较校正。各预算仅用该预算内的观测。统计复算直接使用已完成的轨迹，保留所有种子。

@@ -45,7 +45,8 @@ for a in report['outcomes']:
     for s in ra:
         folder=f'receipts/{s}-{a}/'
         h=data[folder+'header.json']
-        verify(h['manifest']==report['frozen_manifest_sha256'] and h['code']==report['source_fingerprint'],folder)
+        verify(h['manifest']==report['frozen_manifest_sha256'] and h['code']==report['fingerprint_by_arm'][a],folder)
+        verify((h['seed'],h['arm'])==(s,a),folder)
         last=seal(h)
         rows=ra[s][:8];modes=['shared']*8
         for i in range(9,65):
@@ -57,6 +58,9 @@ for a in report['outcomes']:
             verify(r['n']==i and r['complete']==(r['minutes'] is not None) and
                    r['feasible']==(r['complete'] and r['final_kwh']<=47),r)
             if not r['complete']:verify(r['observed_kwh']>47 and r['final_kwh'] is None,r)
+            if a=='scbo_local_v3':
+                verify(q['method']==a and q['local_count']==q['candidate_count']==512
+                       and q['global_fallback'] is False,(folder,i,'local pool'))
             reason=q.get('fallback_reason') or ('native_limit' if q.get('random_fallback') else 'none')
             if reason=='native_limit':
                 verify(q['native_asks']==100 and len(q.get('precheck_rejections',q.get('refused',[])))==100,(folder,i))
