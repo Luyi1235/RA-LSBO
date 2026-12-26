@@ -22,14 +22,20 @@ def check(p,h):
 for line in (root/'inputs.sha256').read_text().splitlines():
     h,p=line.split(maxsplit=1);check(root/p,h)
 if '--full' in argv:
-    for d in ('reference','CBOB','A3','A12','analytical-external'):
+    for d in ('reference','ArchSBO','CBOB','A3','A12','analytical-external'):
         for line in (src/d/'SHA256SUMS.txt').read_text().splitlines():
             h,p=line.split(maxsplit=1);check(src/d/p,h)
     for line in (root/'analytical-v04/SHA256SUMS').read_text().splitlines():
         h,p=line.split(maxsplit=1);check(root/'analytical-v04'/p,h)
 RA='RA-LSBO'
+arch=src/'ArchSBO'
+arch_meta=js(arch/'report.json')
+ARCH=arch_meta['policy']
+assert ARCH=='archsbo_kpls_gate_random100'
+assert arch_meta['five_method_reference']==js(src/'versions.json')['reference']['commit']
+assert arch_meta['online_evaluations']==2240 and arch_meta['trajectories']==40
 A3='no_process_risk_decision'
-names={RA:RA,'logcei_screened_online':'logCEI','scbo_screened_online':'SCBO adapted',
+names={RA:RA,ARCH:'ArchSBO','logcei_screened_online':'logCEI','scbo_screened_online':'SCBO adapted',
        'mixed_variable_ga':'GA','random_search':'Random Search','cbob':'CBOB',
        'local_risk':'A2','complete_observations_only':'A1','no_partial_energy':'A1',A3:'A3'}
 seeds=js(src/'CBOB/report.json')['seeds']
@@ -69,7 +75,37 @@ for c in 'AB':
         else:
             assert r['arm']==A3
             history[s,A3].append(r)
-    assert len(history)==120
+    # KPLS40 stores one checkpoint per snapshot. Its N64 history includes
+    # the same RA comparator and shared initial designs as the five-method archive.
+    adir=arch/f'case{c}'
+    assert js(adir/'plan.json')['seeds']==seeds
+    for n in ns[1:]:
+        snap=read(adir/f'all20-n{n}/checkpoints.csv')
+        assert len(snap)==40 and {(int(r['seed']),r['arm']) for r in snap}=={
+            (s,k) for s in seeds for k in (RA,ARCH)}
+        for r in snap:
+            s=int(r['seed'])
+            assert int(r['n'])==n and int(r['initial_feasible'])==sum(
+                t['outcome']=='completed_usable' for t in history[s,RA][:8])
+            value=opt(r['best_value'])
+            count=int(r['feasible'])
+            if r['arm']==RA:
+                assert rows[c,s,n,RA]==(RA,value,count)
+            else:
+                put(c,s,ARCH,n,value,count)
+    seq=read(adir/'all20-n64/trajectories.csv')
+    assert len(seq)==2560 and len({(r['seed'],r['arm'],r['evaluation']) for r in seq})==2560
+    for r in seq:
+        s,i=int(r['seed']),int(r['evaluation'])
+        assert 1<=i<=64 and s in seeds
+        if r['arm']==RA:
+            assert pick(r)==pick(history[s,RA][i-1])
+        else:
+            assert r['arm']==ARCH
+            history[s,ARCH].append(r)
+    assert len(history)==140
+    outcomes=Counter(r['outcome'] for s in seeds for r in history[s,ARCH][8:])
+    assert outcomes==arch_meta['cases'][c]['outcomes']
     for (s,k),g in history.items():
         assert list(map(lambda r:int(r['evaluation']),g))==list(range(1,65))
         assert list(map(pick,g[:8]))==list(map(pick,history[s,RA][:8]))
@@ -110,7 +146,7 @@ for x in read(src/'CBOB/checkpoints.csv'):
         assert by_slot[c,s,int(x['best_evaluation'])]['outcome']=='completed_usable'
     put(c,s,'cbob',n,opt(x['best_objective_Wh' if c=='A' else 'best_score']),count)
 methods=list(dict.fromkeys(names.values()))
-assert len(rows)==1800 and len(methods)==9
+assert len(rows)==2000 and len(methods)==10
 groups={'all20':seeds,'original6':seeds[:6],'added14':seeds[6:]}
 def study(k):
     return 'common' if k==RA else 'ablation' if k in ('A1','A2','A3') else 'external'
@@ -162,13 +198,19 @@ for c in 'AB':
                       wins=wins,ties=d.count(0),losses=losses,mean_advantage=mean,median_advantage=st.median(d),
                       mean_seed_gain_pct=st.mean(p['relative_pct'] for p in paired),gain_on_paired_means_pct=100*mean/ctrl,
                       sign_p_raw=sign,wilcoxon_p_raw=w)
+                if k=='ArchSBO' and group=='all20':
+                    ref,=read(arch/f'case{c}/all20-n{n}/paired.csv')
+                    assert (ref['method'],ref['control'],int(ref['n']))==(RA,ARCH,n)
+                    assert int(ref['pairs'])==len(d)
+                    assert all(row[f]==int(ref[f]) for f in ('wins','ties','losses'))
+                    assert math.isclose(float(ref['ra_lsbo_improvement_pct']),row['mean_seed_gain_pct'])
                 if k=='A3' and group=='all20':
                     report=js(src/'A3'/f'case{c}/all20-n64/report.json')
                     ref=next(p for p in report['paired'] if p['n']==n)
                     assert all(row[f]==ref[f] for f in ('wins','ties','losses'))
                     assert math.isclose(ref['ra_lsbo_improvement_pct'],row['mean_seed_gain_pct'])
                 summary.append(row)
-assert len(pairs)==1280 and len(desc)==216
+assert len(pairs)==1440 and len(desc)==240
 save(out/'x57_checkpoints.csv',long)
 save(out/'x57_summary.csv',desc)
 save(out/'x57_n64.csv',[r for r in desc if r['budget']==64 and r['cohort']=='all20'])
@@ -230,7 +272,7 @@ for (s,k,n),r in base.items():
     if k=='RA' or n==8:continue
     per.append(dict(case='v0.4',study='passive' if k=='Sobol' else 'ablation',method=k,algorithm=k,seed=s,budget=n,
                     metric='minutes_min',best=opt(r['best']),online_usable=int(r['active_ok'])))
-assert len(per)==2400
+assert len(per)==2560
 data={(r['case'],r['method'],r['budget'],r['seed']):r for r in per}
 assert len(data)==len(per)
 for row in per:
@@ -249,7 +291,7 @@ for c in ('v0.4','A','B'):
     for n in ns[1:]:
         methods=[RA,'ArchSBO','CBOB','BE-CBO','logCEI','SCBO adapted','GA','Random Search','A1','A2','A3','Sobol']
         for m in methods:
-            if c!='v0.4' and m in ('ArchSBO','BE-CBO','Sobol'):continue
+            if c!='v0.4' and m in ('BE-CBO','Sobol'):continue
             g=[data[c,m,n,s] for s in ss]
             stats=distribution([r['best'] for r in g])
             direction_best=1 if c=='B' else -1
@@ -271,7 +313,7 @@ for c in ('v0.4','A','B'):
             if m==RA:
                 for f in ['pairs','ra_wins','ties','ra_losses']:item[f]=None
             paper.append(item)
-assert len(paper)==120
+assert len(paper)==128
 save(out/'paper_summary.csv',paper)
 save(out/'paper_n64.csv',[r for r in paper if r['budget']==64])
-print("Validated 600 trajectories, 2400 checkpoint rows and 120 aggregate rows")
+print("Validated 640 trajectories, 2560 checkpoint rows and 128 aggregate rows")
