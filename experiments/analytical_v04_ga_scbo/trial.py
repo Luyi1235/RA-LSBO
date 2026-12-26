@@ -7,7 +7,7 @@ import json
 import os
 import sys
 
-from policies import GA, SCBO, Genetic, Local
+from policies import GA, Genetic
 from bridge import MANIFEST, Problem, initial, project, digest, require, violations
 from worker import dump
 
@@ -22,8 +22,8 @@ def simulate(seed, arm, folder, check, end, evaluate):
     with ExitStack() as stack:
         lock = stack.enter_context((run/"lock").open("a"))
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        require(arm in (GA, SCBO), 'Unknown analytical arm')
-        engine = (Genetic if arm == GA else Local)(p, seed, rows)
+        require(arm == GA, 'Unknown analytical arm')
+        engine = Genetic(p, seed, rows)
         signature = dict(seed=seed,arm=arm,manifest=MANIFEST,initial=digest(rows),pins={},
                          code=os.environ["V04_CODE"])
         previous = digest(signature)
@@ -39,7 +39,7 @@ def simulate(seed, arm, folder, check, end, evaluate):
             else:
                 require(not files,"Missing header")
                 dump(header,signature)
-        for first in range(9, (9 if check else end)+1, 8 if arm==GA else 1):
+        for first in range(9, (9 if check else end)+1, 8):
             before = monotonic()
             p.checks = 0
             batch = engine.ask()

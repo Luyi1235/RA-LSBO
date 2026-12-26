@@ -14,7 +14,8 @@ from baselines import rank, build
 from screened import Screened
 from methods import ExternalOptimizer
 
-GA = 'ga_sbx_ri_v3'
+GA = 'ga_sbx_ri_v4'
+PM_ETA = 5.0
 SCBO = 'scbo_local_v3'
 
 
@@ -61,7 +62,7 @@ class Genetic:
         if rng.random() < .9:
             x = cross_sbx(x[:,None,:], lo, hi, np.array([[15.]]),
                           np.array([[.5]]), np.array([[.5]]))[:,0,:]
-        child = mut_pm(x[[rng.integers(2)]], lo, hi, np.array([20.]),
+        child = mut_pm(x[[rng.integers(2)]], lo, hi, np.array([PM_ETA]),
                        np.array([1./d]), at_least_once=False)[0]
         u = np.full(12, .5)
         u[active] = child
@@ -83,7 +84,7 @@ class Genetic:
                 else:
                     self.seen.add(key)
                     batch.append(dict(candidate=c, proposal=dict(method=GA,
-                        generation=self.generation, slot=slot, immigrant=slot==8, duplicates=dup, rejected=reject)))
+                        pm_eta=PM_ETA, generation=self.generation, slot=slot, immigrant=slot==8, duplicates=dup, rejected=reject)))
                     break
             else:
                 raise RuntimeError('GA proposal supply exhausted')

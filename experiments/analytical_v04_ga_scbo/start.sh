@@ -2,7 +2,7 @@
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")"
 work=${R9_WORK:-/mnt/sda/work}
-export V04_V3_RUNS=${V04_V3_RUNS:-"$work/ra-lsbo-analytical-v04/ga-scbo-v3"}
+export V04_V4_RUNS=${V04_V4_RUNS:-"$work/ra-lsbo-analytical-v04/ga-pm-v4"}
 export PYTHONHASHSEED=0 PYTHONNOUSERSITE=1 PYTHONDONTWRITEBYTECODE=1
 export OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=1 OMP_NUM_THREADS=1 NUMEXPR_NUM_THREADS=1
 export NUMBA_NUM_THREADS=1 BLIS_NUM_THREADS=1 VECLIB_MAXIMUM_THREADS=1

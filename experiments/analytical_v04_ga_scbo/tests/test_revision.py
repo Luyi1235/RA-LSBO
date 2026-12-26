@@ -9,7 +9,7 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from trial import simulate
-from policies import GA, SCBO, Local, Genetic
+from policies import GA, Genetic, PM_ETA
 from bridge import Problem, initial, digest
 
 
@@ -30,34 +30,20 @@ class Contract(unittest.TestCase):
             keys.add(digest(c))
         self.assertEqual(len(keys),16)
 
-    def test_tied_center(self):
+    def test_fixed_change(self):
         p = Problem()
-        seed = 530007
-        alg = Local(p,seed,initial(p,seed))
-        tied = alg.records
-        self.assertTrue(all(r.observation.status=='hidden_failure' for r in tied))
-        e = alg.native
-        self.assertIs(e._center(tied),e._center(tied))
-        # All eight observations provide equal constraint evidence.
-        centers = [e._center(tied + tied[:i]) for i in range(8)]
-        self.assertGreater(len(set(digest(r.candidate) for r in centers)),1)
-
-    def test_tight_region(self):
-        p = Problem()
-        for seed in (530001,530015):
-            alg = Local(p,seed,initial(p,seed))
-            e = alg.native
-            e.radius = .05
-            pool,_ = alg._screened_pool()
-            self.assertEqual(len({digest(q) for q in pool}),512)
-            center = e._center(alg.records)
-            self.assertTrue(e._within_scbo_region(center,pool).all())
-            bad = center.candidate.copy()
-            bad['discrete'] = dict(bad['discrete'])
-            for k in ('section','flap'):
-                bad['discrete'][k] = (bad['discrete'][k]+1)%3
-            with self.assertRaises(ValueError):
-                e._within_scbo_region(center,[bad]+pool[1:])
+        seed = 530015
+        alg = Genetic(p,seed,initial(p,seed))
+        self.assertEqual(PM_ETA,5.)
+        import policies
+        with patch.object(policies,'mut_pm',wraps=policies.mut_pm) as poly:
+            batch = alg.ask()
+        self.assertGreaterEqual(poly.call_count,7)
+        for call in poly.call_args_list:
+            x,lo,hi,index,prob = call.args
+            self.assertEqual(index[0],5.)
+            self.assertEqual(prob[0],1./x.shape[1])
+        self.assertEqual(sum(row['proposal']['immigrant'] for row in batch),1)
 
     def test_pending(self):
         def forbid(_):
@@ -71,13 +57,13 @@ class Contract(unittest.TestCase):
                 simulate(530007,GA,folder,False,16,forbid)
 
     def test_replay_if_available(self):
-        folder = Path(os.getenv('V04_V3_RUNS','/nonexistent'))/'receipts'
-        if not (folder/f'530001-{SCBO}'/'done-16.json').exists():
+        folder = Path(os.getenv('V04_V4_RUNS','/nonexistent'))/'receipts'
+        if not (folder/f'530001-{GA}'/'done-16.json').exists():
             self.skipTest('No existing local N16 receipts')
         import shutil
         from launch import checked
         checked()
-        for arm in (GA,SCBO):
+        for arm in (GA,):
             with tempfile.TemporaryDirectory() as tmp:
                 name = f'530001-{arm}'
                 copy = Path(tmp)/name

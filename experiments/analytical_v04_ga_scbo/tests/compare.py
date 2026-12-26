@@ -27,7 +27,7 @@ def main(path):
     if hashlib.sha256(path.read_bytes()).hexdigest()!='6b6ca4ec891f39f4cd4d49a4f026ad22ee379a0c5f60b173d30e0def4ebbbb2f':
         raise ValueError('Expected archived per_seed.csv in original line endings')
     records = extract(path)
-    for version in ['v2','v3']:
+    for version in ['v2','v3','v4']:
         current = extract(ROOT/version/'per_seed.csv')
         if current.pop('RA')!=records['RA']:
             raise ValueError('Inconsistent reference')
@@ -37,7 +37,8 @@ def main(path):
                      'ties','losses','paired_seconds_arm_minus_reference'])
     for a,others in [('ga_sbx_v2',['mixed_variable_ga']),('scbo_local_v2',['scbo_screened_online']),
                      ('ga_sbx_ri_v3',['mixed_variable_ga','ga_sbx_v2']),
-                     ('scbo_local_v3',['scbo_screened_online','scbo_local_v2'])]:
+                     ('scbo_local_v3',['scbo_screened_online','scbo_local_v2']),
+                     ('ga_sbx_ri_v4',['mixed_variable_ga','ga_sbx_v2','ga_sbx_ri_v3'])]:
         good = {s:v for s,v in records[a].items() if v is not None}
         for b in ['random_search']+others:
             diffs = [60*(v-records[b][s]) for s,v in good.items() if records[b][s] is not None]
