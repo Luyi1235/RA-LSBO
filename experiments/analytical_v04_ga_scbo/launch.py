@@ -15,8 +15,8 @@ sys.path.insert(0, str(BASE))
 
 HERE = Path(__file__).resolve().parent
 ROOT = Path(os.getenv("V04_ROOT", HERE.parents[1]/"results/r9-final/analytical-v04")).resolve()
-RUNS = Path(os.environ["V04_V2_RUNS"]).resolve()
-ARMS = ("ga_sbx_v2", "scbo_local_v2")
+RUNS = Path(os.environ["V04_V3_RUNS"]).resolve()
+ARMS = ("ga_sbx_ri_v3", "scbo_local_v3")
 SEEDS = tuple(range(530001,530021))
 NODES = (16,32,48,64)
 MANIFEST = "95535cdbd135002c170dbacfde8a9bda41ab2d43081dc38d4c71b957d197726f"

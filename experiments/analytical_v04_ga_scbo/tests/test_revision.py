@@ -20,6 +20,7 @@ class Contract(unittest.TestCase):
         self.assertEqual(len(set(Genetic.fitness(r) for r in rows)),1)
         first = Genetic(p,530007,rows).ask()
         self.assertEqual(first,Genetic(p,530007,rows).ask())
+        self.assertEqual([j['proposal']['immigrant'] for j in first], [False]*7+[True])
         keys = {r['candidate_id'] for r in rows}
         for x in first:
             c = x['candidate']
@@ -28,6 +29,18 @@ class Contract(unittest.TestCase):
             self.assertNotIn(digest(c),keys)
             keys.add(digest(c))
         self.assertEqual(len(keys),16)
+
+    def test_tied_center(self):
+        p = Problem()
+        seed = 530007
+        alg = Local(p,seed,initial(p,seed))
+        tied = alg.records
+        self.assertTrue(all(r.observation.status=='hidden_failure' for r in tied))
+        e = alg.native
+        self.assertIs(e._center(tied),e._center(tied))
+        # All eight observations provide equal constraint evidence.
+        centers = [e._center(tied + tied[:i]) for i in range(8)]
+        self.assertGreater(len(set(digest(r.candidate) for r in centers)),1)
 
     def test_tight_region(self):
         p = Problem()
@@ -58,7 +71,7 @@ class Contract(unittest.TestCase):
                 simulate(530007,GA,folder,False,16,forbid)
 
     def test_replay_if_available(self):
-        folder = Path(os.getenv('V04_V2_RUNS','/nonexistent'))/'receipts'
+        folder = Path(os.getenv('V04_V3_RUNS','/nonexistent'))/'receipts'
         if not (folder/f'530001-{SCBO}'/'done-16.json').exists():
             self.skipTest('No existing local N16 receipts')
         import shutil

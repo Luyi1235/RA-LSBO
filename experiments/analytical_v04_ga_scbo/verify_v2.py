@@ -29,6 +29,7 @@ def verify(root, runs, end, arms):
                 row = project(p,s,arm,raw[n-1])
                 require(row['candidate']==q and digest(q) not in history and meta['method']==arm,'Identity')
                 if arm==GA:
+                    require(meta['immigrant']==(n%8==0),'Immigrant budget')
                     require((meta['generation'],meta['slot'])==((n-9)//8+1,(n-9)%8+1),'GA batch')
                 elif arm==SCBO:
                     prior = [r for r in history.values() if r['feedback']['usable']]

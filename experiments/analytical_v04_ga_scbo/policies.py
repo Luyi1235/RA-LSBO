@@ -10,12 +10,12 @@ from pymoo.operators.mutation.pm import mut_pm
 BASE = Path(__file__).resolve().parent.parent / 'analytical_v04_external'
 sys.path.insert(0, str(BASE))
 from bridge import Candidate, digest, require, violations
-from baselines import rank
+from baselines import rank, build
 from screened import Screened
 from methods import ExternalOptimizer
 
-GA = 'ga_sbx_v2'
-SCBO = 'scbo_local_v2'
+GA = 'ga_sbx_ri_v3'
+SCBO = 'scbo_local_v3'
 
 
 class Genetic:
@@ -28,6 +28,7 @@ class Genetic:
         self.rng = np.random.default_rng([seed, 2202])
         np.random.seed(np.random.SeedSequence([seed, 2202, 1]).generate_state(1)[0])
         self.generation = 0
+        self.immigrants = np.random.default_rng([seed, 2202, 2])
 
     @staticmethod
     def fitness(row):
@@ -72,7 +73,8 @@ class Genetic:
         for slot in range(1, 9):
             dup = reject = 0
             for _ in range(10000):
-                c = self.offspring()
+                c = (build(self.p, self.immigrants).to_dict() if slot == 8
+                     else self.offspring())
                 key = digest(c)
                 if key in self.seen:
                     dup += 1
@@ -81,7 +83,7 @@ class Genetic:
                 else:
                     self.seen.add(key)
                     batch.append(dict(candidate=c, proposal=dict(method=GA,
-                        generation=self.generation, slot=slot, duplicates=dup, rejected=reject)))
+                        generation=self.generation, slot=slot, immigrant=slot==8, duplicates=dup, rejected=reject)))
                     break
             else:
                 raise RuntimeError('GA proposal supply exhausted')
@@ -91,11 +93,21 @@ class Genetic:
         require(len(rows) == 8, 'GA must settle a complete batch')
         def ordered(seq):
             return sorted(self.rng.permutation(seq).tolist(), key=self.fitness)
-        self.pop = ordered(ordered(self.pop)[:2] + rows)[:8]
+        # The last of the eight paid evaluations is a random immigrant.
+        self.pop = ordered(ordered(self.pop)[:2] + rows[:7])[:7] + [rows[7]]
 
 
 class MixedRegion(ExternalOptimizer):
     """A continuous box crossed with one nominal edit, independent of level order."""
+    def _center(self, records):
+        # Under complete censoring, every observation has the same interval.
+        # Draw a fresh tied center reproducibly, including repeated queries
+        # to _center during the same ask. Never use unobserved residuals.
+        if records and all(r.observation.status == 'hidden_failure' for r in records):
+            rng = np.random.default_rng([self.seed, len(records), 3])
+            return records[rng.integers(len(records))]
+        return super()._center(records)
+
     def _within_scbo_region(self, center, candidates):
         c = center.candidate
         active = [v for v in self.problem.continuous if self.problem.active(v, c['discrete'])]
