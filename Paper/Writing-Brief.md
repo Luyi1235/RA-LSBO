@@ -1,6 +1,6 @@
 # RA-LSBO 第 1、2 章英文初稿写作说明
 
-[作者确认稿](RA-LSBO小论文框架_导师批注修订版.docx) · [交接及节号对照](Handover.md#map) · [技术底稿](Methodology.md) · [第三项创新及正式 A3](A3-Performance-Risk.md)
+[作者确认稿](RA-LSBO小论文框架_20261227.docx) · [交接及节号对照](Handover.md#map) · [技术底稿](Methodology.md) · [第三项创新及正式 A3](A3-Performance-Risk.md)
 
 [写作与审校规范](Writing-Style.md) · [带批注 Word、前期英文稿及规范截图](Sources/README.md) · [可搜索批注](Sources/Comments.md)
 

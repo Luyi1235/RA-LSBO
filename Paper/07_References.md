@@ -8,8 +8,8 @@
 
 | 章节 | 直接阅读的研究 | 支撑范围与必须辨明的区别 |
 |---|---|---|
-| §1、§3.1 | NASA [X-57 Maxwell](https://www.nasa.gov/x-57-maxwell/) 与 [X-57 分布式电推进机翼计算分析](https://ntrs.nasa.gov/citations/20170005883) | 推进布局与机翼协同设计的物理背景。本文的三种设计布局、修改后的模型和阈值须由本研究自行说明 |
-| §3.1 | Clarke 等（2026），[RCAIDE](https://doi.org/10.1016/j.ast.2026.112328)，*Aerospace Science and Technology* | 说明多学科分析工具的范围。工具论文不验证本研究特定的模型修正或奖励假设 |
+| §1、§3.2、§3.2.1 | NASA [X-57 Maxwell](https://www.nasa.gov/x-57-maxwell/) 与 [X-57 分布式电推进机翼计算分析](https://ntrs.nasa.gov/citations/20170005883) | 推进布局与机翼协同设计的物理背景。本文的三种设计布局、修改后的模型和阈值须由本研究自行说明 |
+| §3.2.2 | Clarke 等（2026），[RCAIDE](https://doi.org/10.1016/j.ast.2026.112328)，*Aerospace Science and Technology* | 说明多学科分析工具的范围。工具论文不验证本研究特定的模型修正或奖励假设 |
 | §1、§2.2 | Gómez-Bombarelli 等（2018），[分子连续表示与性质预测](https://doi.org/10.1021/acscentsci.7b00572) | 性能辅助表示的先例。不能据此声称作者前期飞机架构的全部细节已有公开出处 |
 | §2.2 | Tripp 等（2020），[Weighted Retraining](https://proceedings.neurips.cc/paper/2020/hash/81e3225c6ad49623167a4309eb4b2e75-Abstract.html) | 性能反馈影响生成表示。加权重训练与 R9 的辅助损失分别说明 |
 | §2.2 | Maus 等（2022），[LOL-BO](https://proceedings.neurips.cc/paper_files/paper/2022/hash/ded98d28f82342a39f371c013dfb3058-Abstract-Conference.html) | 结构化空间中的潜空间 BO。明确局部搜索机制和表征更新与本文的差别 |
@@ -21,7 +21,7 @@
 | §1、§2.4、§3.3 | Bussemaker（2023），[SBArchOpt](https://doi.org/10.21105/joss.05564) 与 Bussemaker 等（2024），[系统架构与隐藏约束](https://doi.org/10.2514/6.2024-4401) | 分开引用软件与算法工作。层级变量、隐藏约束和架构 BO 已有研究基础。具体 KPLS 选择及回退按本项目版本披露 |
 | 拓展阅读 | Eriksson 与 Poloczek（2021），[SCBO](https://proceedings.mlr.press/v130/eriksson21a.html) | 说明可扩展约束 BO 的方法来源，并标明混合设计域和预检适配 |
 | §3.3 | Ament 等（2023），[LogEI 系列](https://proceedings.neurips.cc/paper_files/paper/2023/file/419f72cbd568ad62183f8132a3605a2a-Paper-Conference.pdf) | 改进准则在对数空间的数值处理。具体在线 logCEI 以实验实现为准 |
-| §3.5 | Holm（1979），[多重检验的序贯校正](https://www.jstor.org/stable/4615733) | 仅在实际采用并明确比较族时引用。当前尚未锁定统计检验 |
+| §3.3 | Holm（1979），[多重检验的序贯校正](https://www.jstor.org/stable/4615733) | 仅在实际采用并明确比较族时引用。当前尚未锁定统计检验 |
 
 ## 写作 Agent 优先补查
 

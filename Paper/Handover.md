@@ -1,12 +1,12 @@
 # RA-LSBO 论文撰写交接
 
-[论文工作区](README.md) · [作者确认稿 Word](RA-LSBO小论文框架_导师批注修订版.docx) · [第一、二章写作说明](Writing-Brief.md) · [可直接转交的指令](#start)
+[论文工作区](README.md) · [在线框架](02_Paper_Outline.md) · [当前框架 Word](RA-LSBO小论文框架_20261227.docx) · [第一、二章写作说明](Writing-Brief.md) · [可直接转交的指令](#start)
 
-**2026-12-25 · 以作者根据导师批注修订的 Word 为写作依据**
+**2026-12-27 · 更新第 3、4 章的三级标题及章节说明**
 
 题目为《部分观测下飞行器层级混合变量设计的风险感知潜空间贝叶斯优化》。英文题目为 *Risk-Aware Latent-Space Bayesian Optimization for Hierarchical Mixed-Variable Aircraft Design under Partial Observations*。面向 *Structural and Multidisciplinary Optimization* 的工程优化读者。当前交付为第 1、2 章英文主稿和随后翻译的中文对照稿。第 3 至 5 章保留 Word 中的标题、层次和已有说明，暂缓撰写实验结论与摘要。
 
-**2026-12-25 更新**　[第三项创新和 A3 的确认原文](A3-Performance-Risk.md)用于引言、§2.4 及消融设计。第三项创新统合部分观测建模与跨构型风险共享，正式 A3 改为移除过程风险引导。新框架已在 §3.5.1 与 §4.4.3 体现这一干预。
+**2026-12-25 更新**　[第三项创新和 A3 的确认原文](A3-Performance-Risk.md)用于引言、§2.4 及消融设计。第三项创新统合部分观测建模与跨构型风险共享，正式 A3 改为移除过程风险引导。§3.3 说明干预，§4.1.2、§4.2.2 和 §4.2.3 分别分析三个算例中的作用。
 
 **2026-12-27 · 第 3、4 章外部对比**　三案均采用 RA-LSBO、ArchSBO、CBOB、logCEI、GA 和 Random Search。使用[本轮固定结果](https://github.com/Luyi1235/RA-LSBO/tree/8ab995dd2e5a0768678a80e86274d5e2678a05ce/results/r9-final/external6)，按指标整体讨论，保留统计表中的有效样本数。消融组和解析被动采样参照单列。早期讨论稿中的方法名单和未完成状态以[结果索引](05_Results.md)为准。
 
@@ -14,7 +14,7 @@
 
 先看[任务说明](Writing-Brief.md)和[写作规范](Writing-Style.md)，按[资料目录](Sources/README.md)研读批注与英文现稿。
 
-1. 下载本页顶部链接的作者确认稿，记录读取的 Git 提交。第 1 页给出引言逻辑，第 2 页给出方法结构，第 3 页为实验设计，第 4 页为结果与讨论、结论和参考文献。
+1. 下载本页顶部链接的作者确认稿，记录读取的 Git 提交。第 1 页给出引言逻辑，第 2 页给出方法结构，第 3 页为实验设计，第 4 页为结果与讨论，第 5 页为结论和参考文献。
 2. 用本页的节号对照查阅[技术底稿](Methodology.md)和[前期工作引用方案](Citation-plan.md)。两份底稿仍采用旧节号。作者确认稿决定章节组织，R9 固定实现决定实际算法描述，实验回执决定哪些结论可以陈述。
 3. 按需查阅[协议](04_Experimental_Protocol.md)、[结果](05_Results.md)、[图表建议](06_Figures_Tables.md)与[论断边界](08_Claims.md)。[旧版详细大纲](https://github.com/Luyi1235/RA-LSBO/tree/dfbf641ac21a33ef660707a6490154154ded6551/Paper/02_Paper_Outline.md)仅供追溯。后续若有差异，标注具体章节、代码位置和影响，保留原始记录。
 
@@ -58,12 +58,12 @@
 
 | 方法章节 | 对应消融 | 可以检验的问题 |
 |---|---|---|
-| §2.2 部分观测 | A1，§4.4.1 | Case A 正式 A1 与 Case B 补充 A1 使用 `complete_observations_only`。Case B 原正式 A1 为 `no_partial_energy`，仍保留确认的中止事件。两种干预分列，勿混算。 |
-| §2.3 跨构型风险共享 | A2，§4.4.2 | `local_risk` 限制风险学习在分支内，仍保留目标表征。 |
-| §2.4 性能–风险双代理架构 | A3，§4.4.3 | `no_process_risk_decision` 保留风险训练和预测，移除过程风险对冷启动、分支排序、连续搜索和最终选择的引导。考察可行设计获取与最优可行性能。 |
+| §2.2 部分观测 | A1 | 解析算例和 Case A 只用完整评价学习。Case B 正式 A1（`no_partial_energy`）保留中止事件，移除中止时的能耗数值。三案按同一机制讨论，分别注明干预与统计结果。Case B 的完整评价对照另存。 |
+| §2.3 跨构型风险共享 | A2 | `local_risk` 限制风险学习在分支内，仍保留目标表征。 |
+| §2.4 性能–风险双代理架构 | A3 | `no_process_risk_decision` 保留风险训练和预测，移除过程风险对冷启动、分支排序、连续搜索和最终选择的引导。考察可行设计获取与最优可行性能。 |
 
-- **第 3 章**　保留简化电动飞机解析模型、X-57 共用分析流程和层级设计空间、Case A 固定载荷任务能耗、Case B 可变载荷运输效用、对比与消融设置、CFD 校核方案。解析模型已冻结为 v0.4，沿用[三案分工](Experiment-Roles.md)。以实际回执确认各阶段可观测量。47 kWh 电池端限制与任务储能消耗分开记录。
-- **第 4 章**　按三个算例、消融、CFD 气动校核、计算开销组织。拟报告相同预算下的最佳可行目标及找到可行解的运行比例（同时列出成功数与总数），区分代理训练、序贯选点与物理评价耗时。未验证的 CFD 或未完成的对照保留位置。
+- **第 3 章**　§3.1 先交代解析算例的载荷与任务，再介绍层级混合设计空间、分段任务模型及中止条件。§3.2 共用 X-57 几何参考与分析流程，在 §3.2.1 结合变量激活条件说明推进布局，§3.2.2 说明分段多学科分析和评价中止，§3.2.3 并列两案的目标与约束。区分电池端 47 kWh 限制与任务储能消耗。§3.3 统一说明对比方法、消融设置与评价指标。详见[三案分工](Experiment-Roles.md)。
+- **第 4 章**　§4.1.1 和 §4.1.2 分别讨论解析算例的外部对比与消融。§4.2.1 展示 X-57 基准飞机和两案最优构型的几何与任务性能。§4.2.2 讨论固定载荷下的任务储能消耗，§4.2.3 讨论可变载荷下的运输效用。每案先报告外部对比结果，再结合消融和对应指标分析方法。§4.3 集中介绍巡航气动性能的 CFD 校核方案与结果，数值待校核后填写。
 - **第 5 章**　仅保留主要发现、局限与展望的安排。确认数据前不预设胜负、统计显著性或机制收益。
 - 三案各有 20 个种子，每条轨迹 64 次评价，含 8 次共享初始化。X-57 原 6 个种子已包含在 20 个内。采用[六方法 N64 表](https://github.com/Luyi1235/RA-LSBO/blob/8ab995dd2e5a0768678a80e86274d5e2678a05ce/results/r9-final/external6/n64.csv)和[逐种子表](https://github.com/Luyi1235/RA-LSBO/blob/8ab995dd2e5a0768678a80e86274d5e2678a05ce/results/r9-final/external6/per_seed.csv)，均值 ± 样本标准差按成功种子统计。
 
@@ -76,6 +76,6 @@
 <a id="start"></a>
 ## 6　可直接转交的指令
 
-> 请先阅读 Luyi1235/RA-LSBO 的 paper/r9-methodology 分支下 Paper/Writing-Brief.md、Paper/Handover.md 与 Paper/RA-LSBO小论文框架_导师批注修订版.docx，记录提交，查阅其中链接的技术底稿、固定实现、引用方案与正式 A3 说明，并研读Paper/Writing-Style.md 和 Paper/Sources/README.md 所列的两份带批注 Word、S-LSBO 英文现稿及三份规范截图。依照写作说明完成第 1 章 Introduction 与第 2 章 Methodology。参照 SMO 和 AIAA Journal 的英文研究论文直接写英文，通读修订后再译为中文。框架是论证锚点，按需要补充原始文献、定量证据和段落过渡，以肯定、准确的学术语言行文。交付两份可编辑 Word 及独立核验表，供首轮共同审阅。
+> 请先阅读 Luyi1235/RA-LSBO 的 paper/r9-methodology 分支下 Paper/Writing-Brief.md、Paper/Handover.md 与 Paper/RA-LSBO小论文框架_20261227.docx，记录提交，查阅其中链接的技术底稿、固定实现、引用方案与正式 A3 说明，并研读Paper/Writing-Style.md 和 Paper/Sources/README.md 所列的两份带批注 Word、S-LSBO 英文现稿及三份规范截图。依照写作说明完成第 1 章 Introduction 与第 2 章 Methodology。参照 SMO 和 AIAA Journal 的英文研究论文直接写英文，通读修订后再译为中文。框架是论证锚点，按需要补充原始文献、定量证据和段落过渡，以肯定、准确的学术语言行文。交付两份可编辑 Word 及独立核验表，供首轮共同审阅。
 
 **原件校验**　SHA-256 `753951c9c0ebebfc5da16d2294889e5ab2e87157018f10e9e9143ac784935d2b`。

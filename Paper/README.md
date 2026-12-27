@@ -1,16 +1,16 @@
 # RA-LSBO 论文工作区
 
-**作者确认稿 · 2026-12-25**
+**论文框架 · 2026-12-27**
 
 **部分观测下飞行器层级混合变量设计的风险感知潜空间贝叶斯优化**
 
 *Risk-Aware Latent-Space Bayesian Optimization for Hierarchical Mixed-Variable Aircraft Design under Partial Observations*
 
-[当前框架 Word 原件](RA-LSBO小论文框架_导师批注修订版.docx) · [论文撰写交接与章节索引](Handover.md) · [英文章节写作说明](Writing-Brief.md) · [转交写作 Agent 的指令](Handover.md#start)
+[当前框架 Word 版](RA-LSBO小论文框架_20261227.docx) · [在线阅读全文](02_Paper_Outline.md) · [论文撰写交接与章节索引](Handover.md) · [英文章节写作说明](Writing-Brief.md) · [转交写作 Agent 的指令](Handover.md#start)
 
 当前先用英文撰写第 1 章引言和第 2 章方法论，完成英文审读后再翻译为中文。第 3 至 5 章沿用框架，实验进度、统计结果和结论随证据更新。沿用 Word 的题目与方法结构，引言按论证需要增补证据与过渡。公式与实际执行细节以固定代码和回执核验，尤其注意[第 2.5.1 节的排序术语](Handover.md#r9)。
 
-**写作重点**　引言先说明过早固定构型为何可能排除有潜力的方案，再引出统一设计空间中的联合优化，进而讨论有限预算下如何利用部分观测。第 2.4 节与第 4.4.3 节对应[性能–风险双代理架构与正式 A3](A3-Performance-Risk.md)。
+**写作重点**　引言先说明过早固定构型为何可能排除有潜力的方案，再引出统一设计空间中的联合优化，进而讨论有限预算下如何利用部分观测。第 2.4 节介绍[性能–风险双代理架构](A3-Performance-Risk.md)。第 3.3 节定义三项消融，第 4.1.2、4.2.2 和 4.2.3 节分别报告三个算例的消融结果。
 
 ## 正文外部对比 · 2026-12-27
 
@@ -38,7 +38,7 @@
 | 需要查什么 | 对应文件 |
 |---|---|
 | 写作范围、章节顺序、三项机制与消融、引用规范 | [Handover.md](Handover.md) |
-| 已确认的四页框架与按首次引用排序的 11 篇文献 | [RA-LSBO小论文框架_导师批注修订版.docx](RA-LSBO小论文框架_导师批注修订版.docx) |
+| 五页框架与按首次引用排序的 11 篇文献 | [在线大纲](02_Paper_Outline.md) · [RA-LSBO小论文框架_20261227.docx](RA-LSBO小论文框架_20261227.docx) |
 | R9 公式、核函数、数据使用和候选排序 | [方法技术底稿](Methodology.md)，按[新旧节号对照](Handover.md#map)查阅 |
 | 前期 S-LSBO 的继承及公开文献 | [引用方案](Citation-plan.md) · [扩展文献线索](07_References.md) |
 | 三案外部对比、X-57 技术设置与消融定义 | [实验协议](04_Experimental_Protocol.md) · [结果索引](05_Results.md) |
@@ -46,10 +46,10 @@
 
 ## 版本说明
 
-本页采用作者在导师批注基础上亲自修订的 Word。归档时仅去掉上传文件名末尾的 `(1)`，正文和格式均保留。[第四轮原件](RA-LSBO小论文框架_第四轮修订版.docx)仅供追溯。
+本版沿用[导师批注修订版](RA-LSBO小论文框架_导师批注修订版.docx)的题目、引言、方法论、结论和参考文献。第 3 章合并两案共用的设计空间与多学科分析。第 4 章先讨论解析算例，再展示 X-57 最优构型与任务性能，随后按 Case A 和 Case B 分析外部对比与消融，最后给出巡航气动性能的 CFD 校核。
 
-[旧讨论稿快照](https://github.com/Luyi1235/RA-LSBO/tree/dfbf641ac21a33ef660707a6490154154ded6551/Paper)中的 [01 研究定位](01_Research_Positioning.md)、[02 详细大纲](02_Paper_Outline.md) 和 [09 讨论清单](09_Review.md) 保留供追溯。早期文档中等待审定、从单条任务回执开篇、两项贡献与旧节号的安排均以当前框架为准。
+历史版本可查阅[第四轮原件](RA-LSBO小论文框架_第四轮修订版.docx)、[早期详细大纲](https://github.com/Luyi1235/RA-LSBO/blob/985f48bb89bc48ab5f7e755a8ec55db6438f5b36/Paper/02_Paper_Outline.md)、[研究定位](01_Research_Positioning.md)和[讨论清单](09_Review.md)。章节安排以[当前框架](02_Paper_Outline.md)为准。
 
 [固定 R9 代码](https://github.com/Luyi1235/RA-LSBO/tree/4dbe9953a6984f09a44e32f82ede4f0ec46dc6f1) · [三案结果固定快照](https://github.com/Luyi1235/RA-LSBO/tree/8ab995dd2e5a0768678a80e86274d5e2678a05ce/results/r9-final)
 
-本目录为 `paper/r9-methodology` 分支的 `Paper/`。结果分支内的小写 `paper/` 是早期图表方案。
+论文框架位于 `paper/r9-methodology` 分支的 `Paper/` 目录。[实验图表](https://github.com/Luyi1235/RA-LSBO/tree/5ec40c6a7a2b199ca828109d72207dc762770366/results/r9-final/paper/visualizations)保存在结果分支。
