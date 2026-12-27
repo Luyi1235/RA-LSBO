@@ -1,5 +1,7 @@
 # 解析飞机实验可视化｜短距起飞电动飞机 v0.4
 
+> 本目录保留分表前的绘图版本。原外部图和 data 文件含八种方法。论文外部对比请用[六方法专表](../../external6/README.md)，筛选 case=v0.4。消融数据不变。
+
 外部对比提供三张 PNG 预览，消融对比提供收敛曲线和四联图两张 PNG 预览，Paper 内有独立 PDF、SVG 和 600 dpi PNG。运行 `python -B plot.py` 可从 data 重新校验统计并绘制全部图；依赖 NumPy、Matplotlib、SciPy。仅重算统计用 `python compute.py`。
 
 来源：Luyi1235/RA-LSBO，results/r9-final，9927e2b9735d388c04422f8016e3943510526502。data 中三份 paper_*.csv 为固定版统一表的 v0.4 子集（common、external、ablation），不含被动 Sobol。补充逐步记录来自 analytical-v04/logs 和 sources/analytical-external/evidence，各源文件 Git 对象号见 source_blobs.txt。每组 20 个种子 530001–530020，共享 N1–8，后续 N9–64 独立选点。evaluations.csv 展开记录共享起点，不可将其重复计费。完整模型仅存一份。

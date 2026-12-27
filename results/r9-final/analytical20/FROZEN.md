@@ -4,7 +4,9 @@
 
 论文使用 [`9927e2b9735d388c04422f8016e3943510526502`](https://github.com/Luyi1235/RA-LSBO/commit/9927e2b9735d388c04422f8016e3943510526502) 的解析算例结果。该提交同时包含 X-57 表，冻结范围仅限解析算例。以下数据链接均指向该提交。
 
-## 论文取数
+## 冻结快照取数
+
+[当前正文六方法](../external6/README.md)沿用冻结值。以下行数和固定链接均对应分表前的快照。当前分支复核时将正文表与[独立存档](../additional/)按冻结顺序拼回，核验同一批数据。
 
 | 文件 | 选择 `case=v0.4` 后 | 用途 |
 |---|---:|---|
@@ -44,6 +46,21 @@ expected = {
 for name, target in expected.items():
     lines = Path(f"tables/{name}.csv").read_bytes().splitlines(keepends=True)
     rows = [line for line in lines[1:] if line.startswith(b"v0.4,")]
+    extra = name.removeprefix("paper_")
+    for d in ("SCBO", "BE-CBO"):
+        more = Path(f"additional/{d}/{extra}.csv")
+        if more.exists():
+            content = more.read_bytes().splitlines(keepends=True)
+            assert content[0] == lines[0]
+            rows.extend(line for line in content[1:] if line.startswith(b"v0.4,"))
+    order = ["RA-LSBO","ArchSBO","CBOB","BE-CBO","logCEI","SCBO adapted",
+             "GA","Random Search","A1","A2","A3","Sobol"]
+    def sort_key(line):
+        data = dict(zip(lines[0].decode().strip().split(","),line.decode().strip().split(",")))
+        if name=="paper_per_seed":
+            return int(data["budget"]), data["method"], int(data["seed"])
+        return int(data["budget"]), order.index(data["method"])
+    rows.sort(key=sort_key)
     actual = len(rows), sha256(lines[0] + b"".join(rows)).hexdigest()
     if actual != target:
         raise SystemExit(f"Mismatch in {name}: {actual}")

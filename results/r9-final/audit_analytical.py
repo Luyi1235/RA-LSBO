@@ -1,6 +1,7 @@
 """Read all seven immutable analytical receipt archives. Do not extract or run their contents."""
 import csv,hashlib,json,tarfile
 from pathlib import Path
+from report_scope import split
 from collections import Counter
 from statistics import median
 HERE=Path(__file__).resolve().parent
@@ -73,7 +74,6 @@ for a in report['outcomes']:
                            best_origin=modes[k['n']-1] if k else 'unsolved'))
     verify(counts==report['outcomes'][a],a)
 verify(len(result)==140 and sum(x['online'] for x in result)==7840,'coverage')
-with (HERE/'tables/analytical_v04_fallbacks.csv').open('w',newline='') as f:
-    w=csv.DictWriter(f,fieldnames=result[0],lineterminator='\n')
-    w.writeheader();w.writerows(result)
-print('Verified 7,840 receipt seals and 640 checkpoint rows, including the frozen RA trajectories.')
+primary=split(HERE/'tables/analytical_v04_fallbacks.csv',result)
+verify(len(primary)==100,'five external controls')
+print('Verified 7,840 archived online receipts. Exported 100 comparison and 40 separate trajectories.')

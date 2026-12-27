@@ -4,6 +4,7 @@ from collections import Counter,defaultdict
 from pathlib import Path
 from scipy.stats import wilcoxon, binomtest
 from sys import argv
+from report_scope import split, six_view
 root=Path(__file__).resolve().parent
 src=root/'sources'
 out=root/'tables'
@@ -211,13 +212,13 @@ for c in 'AB':
                     assert math.isclose(ref['ra_lsbo_improvement_pct'],row['mean_seed_gain_pct'])
                 summary.append(row)
 assert len(pairs)==1440 and len(desc)==240
-save(out/'x57_checkpoints.csv',long)
-save(out/'x57_summary.csv',desc)
-save(out/'x57_n64.csv',[r for r in desc if r['budget']==64 and r['cohort']=='all20'])
+split(out/'x57_checkpoints.csv',long)
+split(out/'x57_summary.csv',desc)
+split(out/'x57_n64.csv',[r for r in desc if r['budget']==64 and r['cohort']=='all20'])
 for d in ('ablation','external'):
     target=root/(d+'20')
-    save(target/'paired.csv',[r for r in pairs if r['study']==d])
-    save(target/'summary.csv',[r for r in summary if study(r['method'])==d])
+    split(target/'paired.csv',[r for r in pairs if r['study']==d], 'x57_paired.csv')
+    split(target/'summary.csv',[r for r in summary if study(r['method'])==d], 'x57_pair_summary.csv')
 v04=[r for r in read(root/'analytical-v04/nodes.csv') if r['version']=='v04']
 assert len(v04)==len(set((r['seed'],r['arm'],r['n']) for r in v04))==500
 assert {r['arm'] for r in v04}=={'RA','A1','A2','A3','Sobol'}
@@ -284,7 +285,7 @@ for row in per:
         if last['best'] is not None:
             assert row['best'] is not None and (row['best']-last['best'])*(1 if row['case']=='B' else -1)>=-1e-10
 per.sort(key=lambda r:(r['case'],r['budget'],r['method'],r['seed']))
-save(out/'paper_per_seed.csv',per)
+primary_per=split(out/'paper_per_seed.csv',per,'per_seed.csv')
 paper=[]
 for c in ('v0.4','A','B'):
     ss=S if c=='v0.4' else seeds
@@ -314,6 +315,9 @@ for c in ('v0.4','A','B'):
                 for f in ['pairs','ra_wins','ties','ra_losses']:item[f]=None
             paper.append(item)
 assert len(paper)==128
-save(out/'paper_summary.csv',paper)
-save(out/'paper_n64.csv',[r for r in paper if r['budget']==64])
-print("Validated 640 trajectories, 2560 checkpoint rows and 128 aggregate rows")
+primary=split(out/'paper_summary.csv',paper,'summary.csv')
+n64=split(out/'paper_n64.csv',[r for r in paper if r['budget']==64],'n64.csv')
+assert (len(primary_per),len(primary),len(n64))==(2240,112,28)
+six_view(primary,primary_per)
+print('External comparison: 6 methods, 3 cases, 360 trajectories, 1440 checkpoint rows.')
+print('Combined: 560 trajectories including ablations and passive reference. Separately retained: 80.')
