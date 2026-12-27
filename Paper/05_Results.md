@@ -1,8 +1,8 @@
-# 05　可引用数据与待核验结果
+# 05　三案结果与论文取数
 
 [返回目录](README.md) · [实验协议](04_Experimental_Protocol.md) · [论据表](08_Claims.md)
 
-**截至 2026-12-24 的交接快照。** 以下为复核基准，不能直接替代定稿主表。[结果页](https://github.com/Luyi1235/RA-LSBO/tree/ce3d6bff56390c41d5864b036c308442f8c58a56/results/r9-final)提交为 `ce3d6bff56390c41d5864b036c308442f8c58a56`。本次从逐种子检查点表复算描述统计，并核对一个原始分片。未重新逐条审计全部求解工件，也未运行新增物理评价。
+2026-12-27 · 结果提交 [`8ab995dd2e5a0768678a80e86274d5e2678a05ce`](https://github.com/Luyi1235/RA-LSBO/tree/8ab995dd2e5a0768678a80e86274d5e2678a05ce/results/r9-final)。第 1 节保留早期回执示例，第 2 节为三案外部对比的正式取数入口。
 
 <a id="receipt"></a>
 
@@ -18,55 +18,31 @@
 
 图 1 应从 `row.worker_result.metrics.mission_solver_segments` 顺序读取各段 `electrical_summary[0].terminal_energy_Wh` 再累加。N2 只能画到第九段，不得为它添画真实余段。三条曲线用于解释观测状态，不构成同一架飞机的反事实比较。
 
-## 2　外部对比的已核验范围
+## 2　正文外部对比
 
-固定来源为[五方法原始归档](https://github.com/Luyi1235/RA-LSBO/tree/f6f582362ca0001181a720e7e46dc86a7a7c3f71/results/r9-external20-five-n64-9b79a77e51)。复核表为 [Case A](https://github.com/Luyi1235/RA-LSBO/blob/ce3d6bff56390c41d5864b036c308442f8c58a56/results/r9-final/external20-five/archive/caseA/external_checkpoints.csv)、[Case B](https://github.com/Luyi1235/RA-LSBO/blob/ce3d6bff56390c41d5864b036c308442f8c58a56/results/r9-final/external20-five/archive/caseB/external_checkpoints.csv)和 [B 原始能效](https://github.com/Luyi1235/RA-LSBO/blob/ce3d6bff56390c41d5864b036c308442f8c58a56/results/r9-final/external20-five/archive/caseB/raw_checkpoints.csv)。每张表含 20 种子 × 5 方法 × 4 节点，共 400 行。B 原始能效为同一批已评价设计的重评分，不能另计轨迹。
+[三案六方法外部对比](https://github.com/Luyi1235/RA-LSBO/tree/8ab995dd2e5a0768678a80e86274d5e2678a05ce/results/r9-final/external6) · [N64 主表](https://github.com/Luyi1235/RA-LSBO/blob/8ab995dd2e5a0768678a80e86274d5e2678a05ce/results/r9-final/external6/n64.csv) · [四个预算](https://github.com/Luyi1235/RA-LSBO/blob/8ab995dd2e5a0768678a80e86274d5e2678a05ce/results/r9-final/external6/summary.csv) · [逐种子数据](https://github.com/Luyi1235/RA-LSBO/blob/8ab995dd2e5a0768678a80e86274d5e2678a05ce/results/r9-final/external6/per_seed.csv)
 
-以下是 N64 各种子最佳可行值的均值 ± 样本标准差。所有方法在两案此节点均有 20 个有效种子。
+每案使用 RA-LSBO、ArchSBO、CBOB、logCEI、GA 和 Random Search。三张表均已按论文名单筛选，包含完整方法。以 N64 最佳可行目标为终点，报告均值 ± 样本标准差。
 
-| 方法 | A 储能消耗 Wh ↓ | B 运输效用 ↑ | B 原始能效 kg/kWh ↑ |
-|---|---:|---:|---:|
-| RA-LSBO | 42,620.39 ± 549.78 | 1.81993 ± 0.03646 | 1.81497 ± 0.03898 |
-| 在线 logCEI | 44,657.63 ± 1,172.49 | 1.71837 ± 0.05704 | 1.70809 ± 0.05825 |
-| SCBO 适配版 | 45,291.33 ± 545.69 | 1.68578 ± 0.03406 | 1.67616 ± 0.03557 |
-| 混合变量 GA | 44,855.74 ± 1,451.75 | 1.64896 ± 0.12890 | 1.63197 ± 0.12531 |
-| 随机搜索 | 45,570.28 ± 624.41 | 1.64391 ± 0.04682 | 1.63073 ± 0.04634 |
+| 方法 | 解析 v0.4 · 任务时间 min ↓ | Case A · 储能消耗 Wh ↓ | Case B · 运输效用 ↑ |
+| --- | ---: | ---: | ---: |
+| **RA-LSBO** | 47.1723 ± 0.7538 | 42,620.39 ± 549.78 | 1.81993 ± 0.03646 |
+| ArchSBO | 47.5126 ± 1.9354 | 42,759.75 ± 836.82 | 1.79585 ± 0.01548 |
+| CBOB | 47.7934 ± 1.3505 | 44,926.04 ± 990.20 | 1.75961 ± 0.08486 |
+| logCEI | 49.4494 ± 1.7084 | 44,657.63 ± 1,172.49 | 1.71837 ± 0.05704 |
+| GA | 49.7908 ± 1.7091 | 44,855.74 ± 1,451.75 | 1.64896 ± 0.12890 |
+| Random Search | 49.7490 ± 1.2679 | 45,570.28 ± 624.41 | 1.64391 ± 0.04682 |
 
-**种子内严格胜出。** 每个种子分别取其他四个对照在 N64 的最好值，与同种子的 RA-LSBO 对比。这个参照随种子改变。Case A 由 GA 获胜的种子是 330017 和 350003。对照增加时必须重新计算下表。
+解析算例的 GA 在 18/20 个种子上获得可行解，530007 和 530015 的目标留空。其余各组在 N64 均为 20/20。均值与样本标准差按取得可行解的种子计算，所有种子均计入在线可行率分母。
 
-| 比较 | 原 6 个 | 新增 14 个 | 全 20 个 |
-|---|---:|---:|---:|
-| A 的 N64 对 N64 | 6/6 | 12/14 | 18/20 |
-| B 的 N64 对 N64 | 6/6 | 14/14 | 20/20 |
-| A 的 N32 对 N64 | 6/6 | 9/14 | 15/20 |
-| B 的 N32 对 N64 | 6/6 | 14/14 | 20/20 |
+### 取数和讨论
 
-**不能略去的分母变化。** N16 时 A 案 RA-LSBO、在线 logCEI、SCBO、GA 各有 19/20 个种子已有可行解，随机搜索为 18/20。各方法缺失的种子并不完全相同。RA-LSBO 在 130363 没有可行值，在线 logCEI、SCBO 和 GA 在 380041 没有可行值。此节点两方法间的有效配对数可能小于 19。
+- n64.csv 有 18 行。summary.csv 含 N16、N32、N48、N64 共 72 行。per_seed.csv 共 1,440 行，按 case、method、seed、budget 唯一定位。
+- 各案分别解释收敛过程、完整评价与可行设计获取、最终性能和稳定性。成功种子数表示至少找到一个可行解的轨迹数，在线可行率的分母为 N9–N64 全部评价。任务完成率需要按任务是否完成另行统计。
+- 同一轨迹的多个检查点相关。配对结果用于复核，正文围绕整体趋势与有工程解释的差异行文。Case B 用运输效用，载荷能效作为工程分析量。均值保留原始精度计算，展示时再舍入。
 
-## 3　历史消融与补充试验
+## 3　消融与溯源
 
-[20 种子原消融归档](https://github.com/Luyi1235/RA-LSBO/tree/a3b1310b49b83af623484fa0ca09a8fa745b7f07/results/r9-final/ablation20)中的 A3 为旧定义。下表为历史六种子结果。新 A3 采用[移除过程风险引导](A3-Performance-Risk.md)的定义，待独立运行和核验。
+[合并逐种子表](https://github.com/Luyi1235/RA-LSBO/blob/8ab995dd2e5a0768678a80e86274d5e2678a05ce/results/r9-final/tables/paper_per_seed.csv) 中选取 study 为 common 和 ablation 的记录。原有 RA-LSBO 在每案复用一次。解析 Sobol 单列，三项消融按[实际定义](04_Experimental_Protocol.md)区分。[X-57 消融](https://github.com/Luyi1235/RA-LSBO/tree/8ab995dd2e5a0768678a80e86274d5e2678a05ce/results/r9-final/ablation20) · [正式 A3](A3-Performance-Risk.md)
 
-按 [A 正式检查点](https://github.com/Luyi1235/RA-LSBO/blob/ce3d6bff56390c41d5864b036c308442f8c58a56/results/r9-final/case-a-ablation/caseA-n64/ablation_checkpoints.csv)、[B 正式检查点](https://github.com/Luyi1235/RA-LSBO/blob/ce3d6bff56390c41d5864b036c308442f8c58a56/results/r9-final/case-b-ablation-old-a1/x57-arch-b-ablation-8900f7b4ee-r9-n64/checkpoints.csv)分别复算。各有 96 行。以下只展示 N64 均值和完整方法相对各对照的胜负。
-
-| 组别 | Case A 储能消耗 Wh ↓ | 完整方法胜/负 | Case B 运输效用 ↑ | 完整方法胜/负 |
-|---|---:|---:|---:|---:|
-| 完整方法 | 42,458.58 | — | 1.82723 | — |
-| A1，A 用新定义，B 用旧定义 | 42,976.47 | 4/2 | 1.82505 | 3/3 |
-| A2，分支内风险学习 | 43,608.48 | 6/0 | 1.78360 | 6/0 |
-| 旧 A3，移除到达头 | 42,608.45 | 2/4 | 1.81777 | 5/1 |
-
-- A2 是这组小样本中方向最一致的干预。A 案相对旧 A3 的平均优势约 150 Wh，但种子 130363 单独贡献约 2,273 Wh。仅用于敏感性说明，若剔除此种子，其余五种子平均反向约 275 Wh。主分析保留全部六种子。
-- B 案完整方法与旧 A1 各胜三次。按[原始能效](https://github.com/Luyi1235/RA-LSBO/blob/ce3d6bff56390c41d5864b036c308442f8c58a56/results/r9-final/case-b-ablation-old-a1/x57-arch-b-ablation-8900f7b4ee-r9-n64/raw_checkpoints.csv)重排，两者均值约为 1.816009 和 1.816146 kg/kWh，差异极小且方向变化。
-- [B 案新 A1 补充页](https://github.com/Luyi1235/RA-LSBO/tree/ce3d6bff56390c41d5864b036c308442f8c58a56/results/r9-final/case-b-ablation-new-a1)报告新 A1 的效用均值为 1.83065，完整方法为 1.82723，各胜三次。该页所列主动评价的能量早停为 71 和 12 次。新 A1 的 71 次中有 68 次集中在两个种子。平均终值与搜索过程应分开陈述，不替换 B 案正式 A1。
-
-## 4　接收下一批结果时
-
-| 对象 | 本快照能证明什么 | 进入论文比较前补什么 |
-|---|---|---|
-| 两案正式 A3 | 已交付独立运行入口，待核验结果 | 核对 40 条轨迹、共享 N8、2,240 个在线评价位、风险隔离与配对表。旧 A3 数据不代入 |
-| ArchSBO | 有早期 Case A 适配结果及另一个 KPLS 复核协议 | 版本分开，核实恢复前后回执、未完成数、拒绝与随机回退。训练耗时不能由总选点时间推断 |
-| CBOB、BE-CBO | 有固定版本的接入、预算和适配说明 | 按各案方法核对环境、20 种子与 N64 回执，补有效样本数、物理时间、原生搜索与外层回退 |
-| 代表飞机 | 已有可追溯的 `candidate_id` 和可行设计记录 | 核验原机与优化机评价口径，检查实际几何和可视化版本 |
-
-更新时记录新结果提交、数据表相对路径、目标列、筛选条件、单位、有效分母和复算人。旧表保留原来的比较范围。本文档只描述固定归档中可核实的状态，不推断实时服务器进度。
+[原始来源与版本](https://github.com/Luyi1235/RA-LSBO/tree/8ab995dd2e5a0768678a80e86274d5e2678a05ce/results/r9-final/sources) · [复算说明](https://github.com/Luyi1235/RA-LSBO/tree/8ab995dd2e5a0768678a80e86274d5e2678a05ce/results/r9-final/tables) · [此前的阶段性结果记录](https://github.com/Luyi1235/RA-LSBO/tree/3460fa42f8a920f4ed22b377d719e373f5b21b9d/Paper/05_Results.md)

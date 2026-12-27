@@ -2,7 +2,7 @@
 
 [论文目录](README.md) · [框架与章节索引](Handover.md) · [X-57 实际协议](04_Experimental_Protocol.md) · [第三项创新及 A3](A3-Performance-Risk.md)
 
-2026-12-25　简化解析模型处于设计空间预分析阶段。以下内容界定每个实验能支持的论断。正式优化前另行冻结模型与评价预算。
+2026-12-27　解析算例已冻结为 v0.4。三个算例的[正文外部对比](https://github.com/Luyi1235/RA-LSBO/tree/8ab995dd2e5a0768678a80e86274d5e2678a05ce/results/r9-final/external6)统一采用 RA-LSBO、ArchSBO、CBOB、logCEI、GA 和 Random Search。各算例使用相同的对照范围，分别承担以下科学任务。
 
 ## 一个科学问题，三组互补证据
 
@@ -19,9 +19,10 @@
 ## 解析模型采用同一评价协议
 
 - 内部消融和外部比较共用同一飞行任务、设计域、可用电量、预筛、预算、初始设计和反馈接口。每个设计触发中止的位置取决于实际需求。中止率作为结果报告，各算法可以不同。取消按比例划分低、中、高三档的安排。
-- v0.1 以 NASA [Armstrong 报告](https://www.nasa.gov/wp-content/uploads/2023/02/2021-afrc-rte-report.pdf)中的约 100 英里航程目标与 [X-57 公开规格](https://www.nasa.gov/centers-and-facilities/armstrong/x-57-maxwell/)中的 47 kWh 可用能量为独立量级依据。取 100 法定英里（160.9344 km），将 47 kWh 近似为统一的电池端可调度能量。该组合是研究设定，不能当作经飞行试验核准的工况。载荷、气动、推进等简化参数仍需复核。
+- v0.1 以 NASA [Armstrong 报告](https://www.nasa.gov/wp-content/uploads/2023/02/2021-afrc-rte-report.pdf)中的约 100 英里航程目标与 [X-57 公开规格](https://www.nasa.gov/centers-and-facilities/armstrong/x-57-maxwell/)中的 47 kWh 可用能量为量级依据。该组合属于研究设定。
+- 解析 v0.4 的飞行任务为 100 法定英里，电池端可调度能量为 47 kWh，滑跑距离上限为 241 m，越过 50 ft 障碍的距离上限为 448 m。详见[冻结算例](https://github.com/Luyi1235/RA-LSBO/tree/8ab995dd2e5a0768678a80e86274d5e2678a05ce/results/r9-final/analytical-v04/)和[对比协议](https://github.com/Luyi1235/RA-LSBO/blob/1617d34f1171bd636ba2cb807d95a801a7f482e9/experiments/analytical_v04_external/README.md)。
 - 飞机不回收能量时，已完成阶段的累计电池端输出构成任务总需求的下界。累计输出严格超过可用量即确认越限。末段前越限仅返回截至该段的记录及中止事件，末段首次越限则保留完整目标并记为不可行。区分工程预筛失败、能源早停、完整不可行和完整可行。
-- 离线延拓只用于分析本应需要的时间、能量和约束终值。参考数据与各方法的训练、选点和可行判定隔离。审查末段目标可提前推算的程度、推进布局的物理差异和共享模型的偏差后再定版。
+- 离线延拓只用于分析本应需要的时间、能量和约束终值。参考数据与各方法的训练、选点和可行判定隔离。正式外部对比与消融沿用同一物理中止规则。
 
 ## 最小化重复实验
 

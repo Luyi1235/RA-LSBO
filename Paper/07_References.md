@@ -2,6 +2,8 @@
 
 [返回目录](README.md) · [S-LSBO 引用方案及三篇完整书目](Citation-plan.md) · [大纲](02_Paper_Outline.md)
 
+[正式外部对照](04_Experimental_Protocol.md)统一按六方法方案取用。文献检索范围宽于实验名单。
+
 **首轮检索起点。** 下表提供原始论文和出版入口，已定位到题名及相关论点。它不等同于逐页复核后的完整参考文献表。写作 Agent 须核对原文段落、公开状态和最终版本，补齐原文页码或公式编号。暂只给出预印本入口的工作要继续寻找正式出处。
 
 | 章节 | 直接阅读的研究 | 支撑范围与必须辨明的区别 |
@@ -15,9 +17,9 @@
 | §1、§2.3 | Hutter、Hoos 与 Leyton-Brown，[删失响应 BO](https://arxiv.org/abs/1310.1947) | 使用受限响应而非丢弃记录的近邻工作。比较其目标删失与这里的分段资源观察、缺失性能 |
 | §1、§2.3 | Stenger 等，[控制器调参中的早停 BO](https://arxiv.org/abs/2501.11532) | 研究中途结束与未完成回合。核对其停止准则与基于物理资源越限的区别，避免宣称首次利用提前终止反馈 |
 | §1、§2.3、§3.3 | Wang 与 Li（AAAI 2024），[CBOB](https://ojs.aaai.org/index.php/AAAI/article/view/29488) · [作者稿](https://arxiv.org/abs/2312.03212) | 已处理部分可观测约束与平衡改进。逐项比较事件、定量约束和阶段序列的利用。原文收敛分析不能转移给 R9 |
-| §1、§2.5、§3.3 | Tian 等（ICML 2024），[BE-CBO](https://proceedings.mlr.press/v235/tian24g.html) | 物理可行域边界探索已有代表性方法。区分显式近边界优化与 R9 的分组排序调整 |
+| 拓展阅读 | Tian 等（ICML 2024），[BE-CBO](https://proceedings.mlr.press/v235/tian24g.html) | 物理可行域边界探索已有代表性方法。区分显式近边界优化与 R9 的分组排序调整 |
 | §1、§2.4、§3.3 | Bussemaker（2023），[SBArchOpt](https://doi.org/10.21105/joss.05564) 与 Bussemaker 等（2024），[系统架构与隐藏约束](https://doi.org/10.2514/6.2024-4401) | 分开引用软件与算法工作。层级变量、隐藏约束和架构 BO 已有研究基础。具体 KPLS 选择及回退按本项目版本披露 |
-| §3.3 | Eriksson 与 Poloczek（2021），[SCBO](https://proceedings.mlr.press/v130/eriksson21a.html) | 说明可扩展约束 BO 的方法来源，并标明混合设计域和预检适配 |
+| 拓展阅读 | Eriksson 与 Poloczek（2021），[SCBO](https://proceedings.mlr.press/v130/eriksson21a.html) | 说明可扩展约束 BO 的方法来源，并标明混合设计域和预检适配 |
 | §3.3 | Ament 等（2023），[LogEI 系列](https://proceedings.neurips.cc/paper_files/paper/2023/file/419f72cbd568ad62183f8132a3605a2a-Paper-Conference.pdf) | 改进准则在对数空间的数值处理。具体在线 logCEI 以实验实现为准 |
 | §3.5 | Holm（1979），[多重检验的序贯校正](https://www.jstor.org/stable/4615733) | 仅在实际采用并明确比较族时引用。当前尚未锁定统计检验 |
 

@@ -12,9 +12,26 @@
 
 **写作重点**　引言先说明过早固定构型为何可能排除有潜力的方案，再引出统一设计空间中的联合优化，进而讨论有限预算下如何利用部分观测。第 2.4 节与第 4.4.3 节对应[性能–风险双代理架构与正式 A3](A3-Performance-Risk.md)。
 
+## 正文外部对比 · 2026-12-27
+
+简化电动飞机解析算例 v0.4、X-57 Case A 和 Case B 统一使用 **RA-LSBO、ArchSBO、CBOB、logCEI、GA 和 Random Search**。图例与表格均按此顺序排列，合计为本文方法和五种对照。
+
+| 方法 | 对比设计中的作用 |
+|---|---|
+| RA-LSBO | 本文提出的风险感知潜空间贝叶斯优化方法 |
+| ArchSBO | 面向层级混合变量的系统架构优化对照 |
+| CBOB | 面向部分观测的约束贝叶斯优化对照 |
+| logCEI | 经典约束贝叶斯优化基线 |
+| GA | 混合变量遗传算法基线 |
+| Random Search | 采用共同工程预筛的随机搜索基线 |
+
+每案每方法 20 个种子，预算为 64 次评价，含 8 次共享初始化。第 3 章交代对照选择、实现版本和共同预算。第 4 章在三个算例内依次讨论收敛表现、完成与可行设计获取、终值水平及跨种子离散程度。按指标综合比较六种方法，仅在解释具体结果时点名个别方法。三项机制的独立贡献由 A1、A2、A3 消融考察。
+
+[三案六方法外部对比](https://github.com/Luyi1235/RA-LSBO/tree/8ab995dd2e5a0768678a80e86274d5e2678a05ce/results/r9-final/external6) · [N64 主表](https://github.com/Luyi1235/RA-LSBO/blob/8ab995dd2e5a0768678a80e86274d5e2678a05ce/results/r9-final/external6/n64.csv) · [四个预算](https://github.com/Luyi1235/RA-LSBO/blob/8ab995dd2e5a0768678a80e86274d5e2678a05ce/results/r9-final/external6/summary.csv) · [逐种子数据](https://github.com/Luyi1235/RA-LSBO/blob/8ab995dd2e5a0768678a80e86274d5e2678a05ce/results/r9-final/external6/per_seed.csv) · [实验协议](04_Experimental_Protocol.md) · [结果索引](05_Results.md)
+
 ## 资料导航
 
-[三个实验的科学分工与解析模型统一协议](Experiment-Roles.md) · 解析模型目前处于设计空间预分析阶段，正式优化尚未启动。
+[三个实验的科学分工与解析模型统一协议](Experiment-Roles.md) · 解析模型已冻结为 v0.4，三案外部对比均已归档。
 
 [第一、二章写作任务](Writing-Brief.md) · [论文写作与审校规范](Writing-Style.md) · [原始资料与批注](Sources/README.md)
 
@@ -24,7 +41,7 @@
 | 已确认的四页框架与按首次引用排序的 11 篇文献 | [RA-LSBO小论文框架_导师批注修订版.docx](RA-LSBO小论文框架_导师批注修订版.docx) |
 | R9 公式、核函数、数据使用和候选排序 | [方法技术底稿](Methodology.md)，按[新旧节号对照](Handover.md#map)查阅 |
 | 前期 S-LSBO 的继承及公开文献 | [引用方案](Citation-plan.md) · [扩展文献线索](07_References.md) |
-| 两个 X-57 算例、基线及消融的实际设置 | [实验协议](04_Experimental_Protocol.md) · [结果索引](05_Results.md) |
+| 三案外部对比、X-57 技术设置与消融定义 | [实验协议](04_Experimental_Protocol.md) · [结果索引](05_Results.md) |
 | 图表与证据核对 | [候选图表](06_Figures_Tables.md) · [论断边界](08_Claims.md) |
 
 ## 版本说明
@@ -33,6 +50,6 @@
 
 [旧讨论稿快照](https://github.com/Luyi1235/RA-LSBO/tree/dfbf641ac21a33ef660707a6490154154ded6551/Paper)中的 [01 研究定位](01_Research_Positioning.md)、[02 详细大纲](02_Paper_Outline.md) 和 [09 讨论清单](09_Review.md) 保留供追溯。早期文档中等待审定、从单条任务回执开篇、两项贡献与旧节号的安排均以当前框架为准。
 
-[固定 R9 代码](https://github.com/Luyi1235/RA-LSBO/tree/4dbe9953a6984f09a44e32f82ede4f0ec46dc6f1) · [R9 结果页固定快照](https://github.com/Luyi1235/RA-LSBO/tree/ce3d6bff56390c41d5864b036c308442f8c58a56/results/r9-final)
+[固定 R9 代码](https://github.com/Luyi1235/RA-LSBO/tree/4dbe9953a6984f09a44e32f82ede4f0ec46dc6f1) · [三案结果固定快照](https://github.com/Luyi1235/RA-LSBO/tree/8ab995dd2e5a0768678a80e86274d5e2678a05ce/results/r9-final)
 
 本目录为 `paper/r9-methodology` 分支的 `Paper/`。结果分支内的小写 `paper/` 是早期图表方案。
