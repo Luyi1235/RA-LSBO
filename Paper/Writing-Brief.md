@@ -6,7 +6,7 @@
 
 ## 本轮任务
 
-[第 1 章引言](Archive/2026-12-28-introduction/README.md)已于 2026-12-28 归档。[第 2 章章首](Manuscript/Methodology.md)已定稿。按[第 2 章框架](02_Paper_Outline.md)从 §2.1.1 接续写作，先写英文，再给出中文译稿，逐段审阅。第 3 至 5 章沿用原框架。
+[第 1 章引言](Archive/2026-12-28-introduction/README.md)已于 2026-12-28 归档。[第 2 章章首及 §2.1.1](Manuscript/Methodology.md)已定稿。按[第 2 章框架](02_Paper_Outline.md)从 §2.1.2 接续写作，先写英文，再给出中文译稿，逐段审阅。第 3 至 5 章沿用原框架。
 
 ## 先弄清研究，再动笔
 

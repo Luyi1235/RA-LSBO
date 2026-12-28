@@ -2,7 +2,7 @@
 
 [论文工作区](../README.md) · [论文框架](../02_Paper_Outline.md) · [第 1 章引言](Introduction.md) · [写作交接](../Handover.md)
 
-**2026-12-28 · 第 2 章章首定稿**　英文主稿与中文译稿共用公式（1）和图 1 的编号。
+**2026-12-28 · 第 2 章章首及 §2.1.1 定稿**　英文主稿与中文译稿共用公式（1）至（4）和图 1 的编号。 [中英文 Word 版](RA-LSBO-Methodology-2.1.1.docx)
 
 ## 2 Risk-Aware Latent-Space Bayesian Optimization
 
@@ -33,6 +33,52 @@ Figure 1 illustrates the overall framework of RA-LSBO. The performance surrogate
 **[Insert Fig. 1 here]**
 
 **Fig. 1** Overall framework of RA-LSBO for hierarchical mixed-variable aircraft design under partial observations
+
+### 2.1 Performance-Aware Latent-Space Bayesian Optimization Framework
+
+#### 2.1.1 Joint Representation of Hierarchical Mixed Variables
+
+Aircraft configurations may share certain design variables while differing in the activation of others. For example, the wing span is a common design variable across different propulsion layouts, whereas the number and diameter of high-lift propellers are relevant only to configurations equipped with such propellers. Surrogate modeling across configurations therefore requires a representation that accounts for both the relationships among discrete configuration choices and the conditional activation of design variables. Following the structured representation developed in S-LSBO, RA-LSBO employs a variational autoencoder (VAE) to encode discrete configurations into a continuous latent space and combines the resulting representations with the active continuous design variables.
+
+Discrete configuration variables are classified as ordinal or nominal according to their physical characteristics. Ordinal variables, such as the number of propulsors, have an intrinsic ordering that can be preserved through normalized level coordinates. Nominal variables, such as airfoil families and propulsion layouts, are represented by learnable embedding vectors that capture similarities among categories. To account for hierarchical dependencies, the embedding of each discrete variable is weighted by its activation mask,
+
+```math
+\widetilde{\boldsymbol{e}}_j
+= m_{d,j}(\boldsymbol{x}_d)\boldsymbol{e}_j,
+\tag{2}
+```
+
+where $\boldsymbol{e}_j$ is the embedding vector of the $j$th discrete variable, and $m_{d,j}(\boldsymbol{x}_d)\in\{0,1\}$ indicates whether the variable is active under configuration $\boldsymbol{x}_d$, taking a value of 1 for an active variable and 0 otherwise.
+
+The masked embeddings are concatenated and passed to the VAE encoder. Following the variational formulation of Kingma and Welling (2014), the approximate posterior distribution of the configuration latent variable is parameterized as
+
+```math
+q_{\phi}(\boldsymbol{z}\mid\boldsymbol{x}_d)
+= \mathcal{N}\!\left(
+\boldsymbol{\mu}_{\phi}(\boldsymbol{x}_d),
+\operatorname{diag}\!\left(
+\boldsymbol{\sigma}_{\phi}^{2}(\boldsymbol{x}_d)
+\right)
+\right),
+\tag{3}
+```
+
+where $\boldsymbol{z}\in\mathbb{R}^{r}$ is the configuration latent vector, $r$ is the latent dimension, and $\phi$ denotes the encoder parameters. The vectors $\boldsymbol{\mu}_{\phi}$ and $\boldsymbol{\sigma}_{\phi}^{2}$ contain the means and variances of the latent variables, respectively. The decoder reconstructs individual discrete variables through separate output heads, with the activation masks restricting the reconstruction loss to active variables.
+
+For surrogate modeling, the posterior mean provides a deterministic representation of each discrete configuration. The joint representation of a candidate design is constructed as
+
+```math
+\boldsymbol{u}(\boldsymbol{x}_c,\boldsymbol{x}_d)
+= \left[
+\boldsymbol{m}_c(\boldsymbol{x}_d)
+\odot\widetilde{\boldsymbol{x}}_c,\,
+\boldsymbol{m}_c(\boldsymbol{x}_d),\,
+\boldsymbol{\mu}_{\phi}(\boldsymbol{x}_d)
+\right],
+\tag{4}
+```
+
+where $\widetilde{\boldsymbol{x}}_c\in\mathbb{R}^{p}$ is the normalized continuous design-variable vector, $p$ is the total number of continuous design variables, $\boldsymbol{m}_c(\boldsymbol{x}_d)\in\{0,1\}^{p}$ is the corresponding activation mask, and $\odot$ denotes element-wise multiplication. Retaining the activation mask as a separate component distinguishes an inactive variable from an active variable whose normalized value is zero. The resulting representation places candidate designs from different configurations in a common space while preserving their configuration-dependent variable activation patterns.
 
 ---
 
@@ -65,3 +111,55 @@ j=1,\ldots,n_g,
 **【此处插入图1】**
 
 **图1** 部分观测下飞行器层级混合变量设计的 RA-LSBO 总体框架
+
+### 2.1 性能感知潜空间贝叶斯优化基础框架
+
+#### 2.1.1 层级混合变量的联合表示
+
+不同飞行器构型之间可能具有部分相同的设计变量，而其他设计变量的激活状态则随构型的选择而变化。例如，不同推进布局的飞行器均可将机翼翼展作为设计变量，而增升螺旋桨的数量与直径仅对配备增升螺旋桨的构型具有实际意义。因此，跨构型代理建模需要同时考虑离散构型选择之间的关联以及设计变量的条件激活关系。沿用 S-LSBO 中的结构化表示方法，RA-LSBO 采用变分自编码器（VAE）将离散构型编码至连续潜空间，并将所得的潜空间表示与有效连续设计变量相结合。
+
+根据物理特征，离散构型变量可分为序数变量与名义变量。螺旋桨数量等序数变量具有固有的顺序关系，可通过归一化等级坐标保留其顺序信息。翼型类别、推进布局等名义变量则采用可学习的嵌入向量表示，以刻画不同类别之间的相似性。为考虑变量间的层级依赖关系，利用激活掩码对各离散变量的嵌入向量进行加权，
+
+```math
+\widetilde{\boldsymbol{e}}_j
+= m_{d,j}(\boldsymbol{x}_d)\boldsymbol{e}_j,
+\tag{2}
+```
+
+其中，$\boldsymbol{e}_j$ 表示第 $j$ 个离散变量的嵌入向量，$m_{d,j}(\boldsymbol{x}_d)\in\{0,1\}$ 表示该变量在构型 $\boldsymbol{x}_d$ 下的激活状态，变量激活时取1，否则取0。
+
+将经过掩码处理的嵌入向量拼接后输入 VAE 编码器。根据 Kingma 和 Welling（2014）提出的变分推断框架，构型潜变量的近似后验分布可表示为
+
+```math
+q_{\phi}(\boldsymbol{z}\mid\boldsymbol{x}_d)
+= \mathcal{N}\!\left(
+\boldsymbol{\mu}_{\phi}(\boldsymbol{x}_d),
+\operatorname{diag}\!\left(
+\boldsymbol{\sigma}_{\phi}^{2}(\boldsymbol{x}_d)
+\right)
+\right),
+\tag{3}
+```
+
+其中，$\boldsymbol{z}\in\mathbb{R}^{r}$ 表示构型潜变量向量，$r$ 为潜空间维数，$\phi$ 表示编码器参数，$\boldsymbol{\mu}_{\phi}$ 和 $\boldsymbol{\sigma}_{\phi}^{2}$ 分别表示潜变量的均值向量和方差向量。解码器通过独立的输出分支分别重构各离散变量，并利用激活掩码使重构损失仅作用于有效变量。
+
+在代理建模过程中，采用潜变量的后验均值作为各离散构型的确定性表示。候选设计的联合表示可构建为
+
+```math
+\boldsymbol{u}(\boldsymbol{x}_c,\boldsymbol{x}_d)
+= \left[
+\boldsymbol{m}_c(\boldsymbol{x}_d)
+\odot\widetilde{\boldsymbol{x}}_c,\,
+\boldsymbol{m}_c(\boldsymbol{x}_d),\,
+\boldsymbol{\mu}_{\phi}(\boldsymbol{x}_d)
+\right],
+\tag{4}
+```
+
+其中，$\widetilde{\boldsymbol{x}}_c\in\mathbb{R}^{p}$ 为归一化后的连续设计变量向量，$p$ 为连续设计变量的总数，$\boldsymbol{m}_c(\boldsymbol{x}_d)\in\{0,1\}^{p}$ 为对应的激活掩码，$\odot$ 表示逐元素乘积。将激活掩码作为独立分量保留，可以区分未激活的变量与已激活但归一化取值为零的变量。由此，不同构型下的候选设计能够在统一空间中进行表示，同时保留各构型对应的变量激活关系。
+
+---
+
+## 参考文献
+
+Kingma DP, Welling M (2014) Auto-Encoding Variational Bayes. *International Conference on Learning Representations (ICLR).*
