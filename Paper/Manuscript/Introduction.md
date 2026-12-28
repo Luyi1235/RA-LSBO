@@ -2,7 +2,7 @@
 
 [论文工作区](../README.md) · [论文框架](../02_Paper_Outline.md) · [写作交接](../Handover.md)
 
-**2026-12-28 · 已确认第 1–7 段**　英文主稿与中文对照稿按自然段一一对应。参考文献按首次引用顺序排列。
+**2026-12-28 · 已确认第 1–9 段**　英文主稿与中文对照稿按自然段一一对应。参考文献按首次引用顺序排列。
 
 ## 1 Introduction
 
@@ -20,6 +20,16 @@ To identify feasible designs with better performance within a limited evaluation
 
 When only a few evaluations are available for an aircraft configuration, observations from related configurations can help predict the risk of constraint violation in candidate designs. Tfaily et al. (2026) incorporated surrogate models pretrained on five previous aircraft design problems into a constrained Bayesian optimization framework, improving the predictive accuracy of both objective and constraint surrogates. In the joint optimization of aircraft configurations and continuous design variables, however, evaluation data for different configurations accumulate gradually as the optimization proceeds. Few observations may be available for each configuration, and early termination may further limit the number of observations of final constraint values. Under these conditions, transferring information through surrogate models trained independently for each configuration becomes difficult. The hierarchical relationships among aircraft configurations provide a basis for sharing partial observations across related configurations while accounting for differences in their constraint responses.
 
+To incorporate partial observations across configurations into the joint optimization of discrete configuration choices and continuous design variables, this study proposes a risk-aware latent-space Bayesian optimization (RA-LSBO) method for hierarchical mixed-variable aircraft design. The main contributions of this study are as follows.
+
+(1) A risk surrogate model is developed to integrate lower bounds on final constraint values derived from partial observations with constraint values from completed evaluations, allowing the extent of constraint violation to inform risk prediction.
+
+(2) A hierarchical kernel is constructed to capture correlations in constraint responses across aircraft configurations, enabling risk information sharing among related configurations while preserving configuration-specific differences in constraint responses.
+
+(3) A performance–risk dual-surrogate architecture is proposed for hierarchical mixed-variable aircraft design under partial observations. By combining potential performance improvements with the probabilities of evaluation completion and constraint satisfaction, the architecture guides the joint optimization of aircraft configurations and continuous design variables in latent space.
+
+The remainder of this paper is organized as follows. Section 2 describes the RA-LSBO methodology. Section 3 presents the experimental setup for the simplified electric aircraft and NASA X-57 design optimization problems. Section 4 presents and discusses the optimization results, including algorithm performance comparisons, ablation studies, and aerodynamic verification of the optimized X-57 configurations. Section 5 summarizes the main findings and outlines the limitations and directions for future work.
+
 ## 1 引言
 
 飞行器概念设计需要确定飞行器的总体构型及其各部件的尺寸，以满足给定的飞行任务需求。机体布局和推进布局等离散构型选择决定了连续设计变量的激活状态，并可能进一步限制其取值范围，由此形成层级混合变量设计空间（Saves 等，2026）。反过来，连续设计变量的取值也会影响不同构型之间的相对性能。例如，Ma 等（2024）针对双机身构型和支撑翼构型开展了气动结构优化研究。两种构型均将机翼平面形状、翼型几何参数及翼盒结构参数作为设计变量，而支撑翼构型还额外引入了支撑杆截面相对厚度作为设计变量。优化后的两种构型相较于各自的初始方案，燃油质量分别降低了约13%和10%。由于各构型的性能潜力取决于与之匹配的设计参数，过早确定总体构型可能排除一些经过参数优化后才能充分展现性能潜力的设计方案。因此，有必要在统一的层级设计空间内对离散构型与连续设计变量进行联合优化。
@@ -35,6 +45,16 @@ When only a few evaluations are available for an aircraft configuration, observa
 为在有限的评价预算下获得性能更优的可行设计，已有研究尝试利用不完整评价中获得的信息指导后续搜索。Bussemaker 等（2024）在系统构型优化中利用评价成功与失败的二元标签预测评价成功概率。Wang 和 Li（2024）构建了具有异质似然函数的高斯过程（GP）模型，将可行设计的约束数值与不可行设计的约束违反信息纳入统一的代理模型。上述方法能够利用评价失败或约束违反的记录识别潜在的不可行区域。然而，对于违反同一约束的不同设计方案，即使其约束违反程度存在较大差异，所获得的越限事件标签仍然相同。评价中止前保留的数值观测则能够提供进一步的信息。在控制器参数优化研究中，Stenger 等（2024）将中止前的累积代价与剩余代价的预测值相结合，估计提前中止试验的总代价。在该研究中，已观测代价本身构成了优化目标的一部分。然而，在飞行器多学科设计中，触发评价中止的物理量与设计目标可能有所不同。对于部分工程约束，根据相应的物理规律，仍可利用评价中止前的观测值确定受约束物理量在评价完成时至少会达到的数值。若该数值超过规定的约束上限，便可进一步确定设计方案至少会在多大程度上违反约束，从而为其他候选设计的约束满足情况预测提供定量依据。
 
 当单个飞行器构型的评价样本较少时，相关构型的观测信息可为预测候选设计违反约束的风险提供补充依据。Tfaily 等（2026）将基于五个已有飞行器设计问题预先训练的代理模型引入约束贝叶斯优化框架，提高了目标函数与约束函数代理模型的预测精度。然而，在飞行器构型与连续设计变量的联合优化过程中，不同构型的评价数据随着优化的进行逐步获得。各构型所能获得的观测样本可能较少，评价提前中止还会进一步限制约束终值的获取。在这种情况下，难以通过独立训练各构型的代理模型实现信息迁移。飞行器构型之间的层级关系为相关构型之间共享部分观测信息提供了依据，同时有助于表征不同构型之间的约束响应差异。
+
+为利用不同构型的部分观测信息指导离散构型与连续设计变量的联合优化，本文提出一种面向飞行器层级混合变量设计的风险感知潜空间贝叶斯优化（RA-LSBO）方法。本文的主要贡献如下。
+
+（1）**构建了基于部分观测的风险代理模型。** 将由部分观测确定的约束终值下界与完整评价获得的约束数值相结合，使约束违反程度的定量信息能够用于风险预测。
+
+（2）**提出了基于层级核的跨构型风险预测方法。** 利用层级核刻画不同飞行器构型之间的约束响应相关性，在保留各构型约束响应差异的同时，实现相关构型之间的风险信息共享。
+
+（3）**构建了面向部分观测下飞行器层级混合变量设计的性能–风险双代理架构。** 综合候选设计的性能改进潜力、评价完成概率与约束满足概率，指导潜空间中飞行器构型与连续设计变量的联合优化。
+
+本文其余部分安排如下。第2节介绍 RA-LSBO 方法。第3节介绍简化电动飞机解析算例与 NASA X-57 多学科设计优化算例的实验设置。第4节展示并讨论优化结果，包括优化算法的性能比较、消融实验分析以及 X-57 优化构型的气动性能校核。第5节总结本文的主要研究发现，并阐述研究局限性与未来研究方向。
 
 ## References
 
