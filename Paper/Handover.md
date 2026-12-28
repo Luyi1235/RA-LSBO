@@ -2,6 +2,8 @@
 
 [论文工作区](README.md) · [在线框架](02_Paper_Outline.md) · [当前框架 Word](RA-LSBO小论文框架_20261227.docx) · [第一、二章写作说明](Writing-Brief.md) · [可直接转交的指令](#start)
 
+**2026-12-28 · [引言中英文定稿](Manuscript/Introduction.md)**　已确认第 1–3 段，引用和措辞以该文件为准。继续写作前先读正文，再参考下文的论证顺序。第 4 段承接单个构型观测稀缺的问题，介绍如何借助相关构型的观测预测性能，再引向评价中止时目标值缺失的问题。待审段落在讨论中保留，作者确认后同步更新英文、中文和文末参考文献。
+
 **2026-12-28 · 第 3 章总述、设计空间与任务说明**
 
 题目为《部分观测下飞行器层级混合变量设计的风险感知潜空间贝叶斯优化》。英文题目为 *Risk-Aware Latent-Space Bayesian Optimization for Hierarchical Mixed-Variable Aircraft Design under Partial Observations*。面向 *Structural and Multidisciplinary Optimization* 的工程优化读者。当前交付为第 1、2 章英文主稿和随后翻译的中文对照稿。第 3 至 5 章保留 Word 中的标题、层次和已有说明，暂缓撰写实验结论与摘要。
@@ -14,7 +16,7 @@
 
 先看[任务说明](Writing-Brief.md)和[写作规范](Writing-Style.md)，按[资料目录](Sources/README.md)研读批注与英文现稿。
 
-1. 下载本页顶部链接的作者确认稿，记录读取的 Git 提交。第 1 页给出引言逻辑，第 2 页给出方法结构，第 3 页为实验设计，第 4 页为结果与讨论，第 5 页为结论和参考文献。
+1. 先读[已确认的引言正文](Manuscript/Introduction.md)，再下载本页顶部链接的论文框架，记录读取的 Git 提交。第 1 页给出引言逻辑，第 2 页给出方法结构，第 3 页为实验设计，第 4 页为结果与讨论，第 5 页为结论和参考文献。
 2. 用本页的节号对照查阅[技术底稿](Methodology.md)和[前期工作引用方案](Citation-plan.md)。两份底稿仍采用旧节号。作者确认稿决定章节组织，R9 固定实现决定实际算法描述，实验回执决定哪些结论可以陈述。
 3. 按需查阅[协议](04_Experimental_Protocol.md)、[结果](05_Results.md)、[图表建议](06_Figures_Tables.md)与[论断边界](08_Claims.md)。[旧版详细大纲](https://github.com/Luyi1235/RA-LSBO/tree/dfbf641ac21a33ef660707a6490154154ded6551/Paper/02_Paper_Outline.md)仅供追溯。后续若有差异，标注具体章节、代码位置和影响，保留原始记录。
 

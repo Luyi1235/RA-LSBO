@@ -1,12 +1,14 @@
 # RA-LSBO 论文工作区
 
+**[引言中英文定稿](Manuscript/Introduction.md) · 2026-12-28**　已确认第 1–3 段。后续逐段确认，更新同一份正文及文末参考文献。
+
 **论文框架 · 2026-12-27**
 
 **部分观测下飞行器层级混合变量设计的风险感知潜空间贝叶斯优化**
 
 *Risk-Aware Latent-Space Bayesian Optimization for Hierarchical Mixed-Variable Aircraft Design under Partial Observations*
 
-[当前框架 Word 版](RA-LSBO小论文框架_20261227.docx) · [在线阅读全文](02_Paper_Outline.md) · [论文撰写交接与章节索引](Handover.md) · [英文章节写作说明](Writing-Brief.md) · [转交写作 Agent 的指令](Handover.md#start)
+[当前框架 Word 版](RA-LSBO小论文框架_20261227.docx) · [在线框架](02_Paper_Outline.md) · [论文撰写交接与章节索引](Handover.md) · [英文章节写作说明](Writing-Brief.md) · [转交写作 Agent 的指令](Handover.md#start)
 
 当前先用英文撰写第 1 章引言和第 2 章方法论，完成英文审读后再翻译为中文。第 3 至 5 章沿用框架，实验进度、统计结果和结论随证据更新。沿用 Word 的题目与方法结构，引言按论证需要增补证据与过渡。公式与实际执行细节以固定代码和回执核验，尤其注意[第 2.5.1 节的排序术语](Handover.md#r9)。
 
