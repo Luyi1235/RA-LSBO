@@ -1,6 +1,6 @@
 # RA-LSBO 论文工作区
 
-**[引言中英文定稿](Manuscript/Introduction.md) · 2026-12-28**　已确认第 1–9 段。第 8 段列出三项贡献，第 9 段介绍全文结构。中英文引言及文末参考文献以此定稿为准。
+**第 1 章引言 · 2026-12-28 已归档**　[中英文正文](Manuscript/Introduction.md) · [归档版本](Archive/2026-12-28-introduction/README.md) · [Word 清稿](Archive/2026-12-28-introduction/Introduction.docx) · [20 篇文献清单](Archive/2026-12-28-introduction/References.docx)
 
 **论文框架 · 2026-12-27**
 
@@ -10,7 +10,7 @@
 
 [当前框架 Word 版](RA-LSBO小论文框架_20261227.docx) · [在线框架](02_Paper_Outline.md) · [论文撰写交接与章节索引](Handover.md) · [英文章节写作说明](Writing-Brief.md) · [转交写作 Agent 的指令](Handover.md#start)
 
-当前先用英文撰写第 1 章引言和第 2 章方法论，完成英文审读后再翻译为中文。第 3 至 5 章沿用框架，实验进度、统计结果和结论随证据更新。沿用 Word 的题目与方法结构，引言按论证需要增补证据与过渡。公式与实际执行细节以固定代码和回执核验，尤其注意[第 2.5.1 节的排序术语](Handover.md#r9)。
+当前准备第 2 章方法论。先在章首定义层级混合设计空间、优化问题与单次评价能提供的观测，再进入 §2.1 性能感知潜空间贝叶斯优化基础框架。按[已确认的章节结构](02_Paper_Outline.md)逐段写英文并附中文译稿。技术底稿使用旧节号，查阅时参照[节号与公式对照](Handover.md#map)。
 
 **写作重点**　引言先说明过早固定构型为何可能排除有潜力的方案，再引出统一设计空间中的联合优化，进而讨论有限预算下如何利用部分观测。第 2.4 节介绍[性能–风险双代理架构](A3-Performance-Risk.md)。第 3.3 节定义三项消融。第 4.1.2 节报告解析算例的消融结果，第 4.2.3 节按消融项对照 X-57 两案。
 
@@ -40,7 +40,7 @@
 | 需要查什么 | 对应文件 |
 |---|---|
 | 写作范围、章节顺序、三项机制与消融、引用规范 | [Handover.md](Handover.md) |
-| 五页框架与按首次引用排序的 11 篇文献 | [在线大纲](02_Paper_Outline.md) · [RA-LSBO小论文框架_20261227.docx](RA-LSBO小论文框架_20261227.docx) |
+| 五页框架及早期参考文献（引言以页首归档为准） | [在线大纲](02_Paper_Outline.md) · [RA-LSBO小论文框架_20261227.docx](RA-LSBO小论文框架_20261227.docx) |
 | R9 公式、核函数、数据使用和候选排序 | [方法技术底稿](Methodology.md)，按[新旧节号对照](Handover.md#map)查阅 |
 | 前期 S-LSBO 的继承及公开文献 | [引用方案](Citation-plan.md) · [扩展文献线索](07_References.md) |
 | 三案外部对比、X-57 技术设置与消融定义 | [实验协议](04_Experimental_Protocol.md) · [结果索引](05_Results.md) |
