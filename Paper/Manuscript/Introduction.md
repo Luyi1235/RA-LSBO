@@ -2,7 +2,7 @@
 
 [论文工作区](../README.md) · [论文框架](../02_Paper_Outline.md) · [写作交接](../Handover.md)
 
-**2026-12-28 · 已确认第 1–3 段**　英文主稿与中文对照稿按自然段一一对应。参考文献按首次引用顺序排列。
+**2026-12-28 · 已确认第 1–4 段**　英文主稿与中文对照稿按自然段一一对应。参考文献按首次引用顺序排列。
 
 ## 1 Introduction
 
@@ -12,6 +12,8 @@ Joint optimization of discrete configuration choices and continuous design varia
 
 Bayesian optimization (BO) provides a sample-efficient approach to such computationally expensive design problems. By constructing a probabilistic surrogate model from previous evaluations, BO predicts the performance and associated uncertainty of a large number of candidate designs at a relatively low computational cost. An acquisition function then balances the exploitation of promising designs and the exploration of uncertain regions, directing expensive multidisciplinary analyses toward selected candidates (Jones et al. 1998). In hierarchical mixed-variable design spaces, however, the available evaluation budget is shared between exploring alternative configurations and refining the design parameters within individual configurations. As the number of candidate configurations increases, observations within individual configurations may become increasingly sparse. Such data scarcity can limit the ability of the surrogate model to capture configuration-specific relationships between design parameters and aircraft performance, potentially leading to insufficient exploration of promising configurations.
 
+To improve predictions for sparsely sampled configurations, surrogate models can draw on performance observations from related configurations. Different aircraft configurations often share a subset of design variables and may exhibit similar performance responses to variations in these variables. Sharing information across configurations therefore requires an appropriate characterization of the correlations between candidate designs. Saves et al. (2026) developed a hierarchical kernel that accounts for both variable activation patterns and differences in the values of active variables. In their optimization of a hybrid-electric aircraft, the optimized configuration achieved a 3.9% reduction in mission fuel consumption relative to the baseline configuration. Design similarities can also be learned from performance observations through latent representation learning. Tripp et al. (2020) incorporated objective information into the learning of a continuous latent space by weighting training samples according to their objective values. Maus et al. (2022) further integrated latent representation learning with surrogate modeling and trust-region Bayesian optimization. For hierarchical mixed-variable aircraft design, the authors previously developed structured latent-space Bayesian optimization (S-LSBO), in which an auxiliary performance prediction task guides the learning of discrete configuration representations. A common surrogate model constructed in the joint space of latent representations and active continuous variables allows performance observations from one configuration to inform predictions for other related configurations.
+
 ## 1 引言
 
 飞行器概念设计需要确定飞行器的总体构型及其各部件的尺寸，以满足给定的飞行任务需求。机体布局和推进布局等离散构型选择决定了连续设计变量的激活状态，并可能进一步限制其取值范围，由此形成层级混合变量设计空间（Saves 等，2026）。反过来，连续设计变量的取值也会影响不同构型之间的相对性能。例如，Ma 等（2024）针对双机身构型和支撑翼构型开展了气动结构优化研究。两种构型均将机翼平面形状、翼型几何参数及翼盒结构参数作为设计变量，而支撑翼构型还额外引入了支撑杆截面相对厚度作为设计变量。优化后的两种构型相较于各自的初始方案，燃油质量分别降低了约13%和10%。由于各构型的性能潜力取决于与之匹配的设计参数，过早确定总体构型可能排除一些经过参数优化后才能充分展现性能潜力的设计方案。因此，有必要在统一的层级设计空间内对离散构型与连续设计变量进行联合优化。
@@ -19,6 +21,8 @@ Bayesian optimization (BO) provides a sample-efficient approach to such computat
 在离散构型与连续设计变量的联合优化中，通常需要针对各候选构型评价多组有效连续变量的取值组合，以评估其性能潜力。在飞行器设计中，候选设计的性能与可行性通常需要通过多学科分析（MDA）确定，以考虑气动、结构、推进与能源系统之间的相互作用（Martins 和 Lambe，2013）。在 Kakkar 等（2026）开展的机翼气动结构优化研究中，采用准三维流动模型进行单次气动分析，在使用160个处理器核心的情况下仍需约20 min。因此，重复开展多学科分析所产生的计算成本限制了给定预算下可评价的候选设计数量。
 
 贝叶斯优化（BO）为此类计算成本高昂的设计问题提供了一种具有较高样本效率的优化方法。通过利用已有评价数据构建概率代理模型，BO能够以较低的计算成本预测大量候选设计的性能及其不确定性。随后，采集函数通过平衡对潜力设计的开发与对不确定区域的探索，筛选出值得进一步开展昂贵多学科分析的候选设计（Jones 等，1998）。然而，在层级混合变量设计空间中，有限的评价预算需要同时用于不同构型之间的探索和各构型内部的连续参数优化。随着候选构型数量的增加，各构型内部的观测样本可能愈发稀缺。样本稀缺限制了代理模型对特定构型内设计参数与飞行器性能之间关系的刻画能力，可能导致部分具有较高性能潜力的构型得不到充分探索。
+
+为提高代理模型在样本稀缺构型上的预测能力，可以利用其他相关构型已有的性能观测信息。不同飞行器构型通常具有部分相同的设计变量，其性能对这些变量的变化可能呈现相似的响应特征。因此，实现跨构型信息共享需要合理刻画候选设计之间的相关性。Saves 等（2026）提出了一种层级核函数，同时考虑设计变量的激活状态及有效变量取值之间的差异。在其开展的混合动力电动飞机优化研究中，优化构型较基准构型的任务燃油消耗降低了3.9%。设计之间的相似性也可以通过潜空间表示学习从性能观测中获得。Tripp 等（2020）根据训练样本的目标值进行加权，将目标信息引入连续潜空间的学习过程。Maus 等（2022）进一步将潜空间表示学习与代理建模及信赖域贝叶斯优化相结合。针对飞行器层级混合变量设计问题，作者在前期工作中提出了结构化潜空间贝叶斯优化（S-LSBO）方法，通过性能辅助预测任务引导离散构型表示的学习。在潜空间表示与有效连续变量构成的联合空间中建立统一的代理模型，使一种构型的性能观测信息能够用于其他相关构型的性能预测。
 
 ## References
 
@@ -31,3 +35,7 @@ Martins JRRA, Lambe AB (2013) Multidisciplinary Design Optimization: A Survey of
 Kakkar S, Heinze W, Haupt M, Radespiel R (2026) Aerostructural design of laminar and dry wings using multidisciplinary Bayesian optimization. *Structural and Multidisciplinary Optimization* 69, 202. [DOI](https://doi.org/10.1007/s00158-026-04411-w)
 
 Jones DR, Schonlau M, Welch WJ (1998) Efficient Global Optimization of Expensive Black-Box Functions. *Journal of Global Optimization* 13, 455–492. [DOI](https://doi.org/10.1023/A:1008306431147)
+
+Tripp A, Daxberger E, Hernández-Lobato JM (2020) [Sample-Efficient Optimization in the Latent Space of Deep Generative Models via Weighted Retraining](https://proceedings.neurips.cc/paper/2020/hash/81e3225c6ad49623167a4309eb4b2e75-Abstract.html). *Advances in Neural Information Processing Systems* 33.
+
+Maus N, Jones H, Moore J, Kusner MJ, Bradshaw J, Gardner J (2022) [Local Latent Space Bayesian Optimization over Structured Inputs](https://proceedings.neurips.cc/paper_files/paper/2022/hash/ded98d28f82342a39f371c013dfb3058-Abstract-Conference.html). *Advances in Neural Information Processing Systems* 35.
