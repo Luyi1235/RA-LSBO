@@ -2,7 +2,7 @@
 
 [论文工作区](../README.md) · [论文框架](../02_Paper_Outline.md) · [第 1 章引言](Introduction.md) · [写作交接](../Handover.md)
 
-**2026-12-28 · 第 2 章章首及 §2.1.1 定稿**　英文主稿与中文译稿共用公式（1）至（4）和图 1 的编号。 [中英文 Word 版](RA-LSBO-Methodology-2.1.1.docx)
+**2026-12-28 · 第 2 章章首、§2.1.1 及 §2.1.2 定稿**　英文主稿与中文译稿共用公式（1）至（7）和图 1 的编号。 [中英文 Word 版](RA-LSBO-Methodology-2.1.2.docx)
 
 ## 2 Risk-Aware Latent-Space Bayesian Optimization
 
@@ -79,6 +79,64 @@ For surrogate modeling, the posterior mean provides a deterministic representati
 ```
 
 where $\widetilde{\boldsymbol{x}}_c\in\mathbb{R}^{p}$ is the normalized continuous design-variable vector, $p$ is the total number of continuous design variables, $\boldsymbol{m}_c(\boldsymbol{x}_d)\in\{0,1\}^{p}$ is the corresponding activation mask, and $\odot$ denotes element-wise multiplication. Retaining the activation mask as a separate component distinguishes an inactive variable from an active variable whose normalized value is zero. The resulting representation places candidate designs from different configurations in a common space while preserving their configuration-dependent variable activation patterns.
+
+#### 2.1.2 Performance-Aware Latent-Space Learning
+
+Configuration reconstruction encourages the VAE to retain the structural information of discrete configurations. For optimization, the latent representation should also reflect differences in aircraft performance across configurations. In molecular design, Gómez-Bombarelli et al. (2018) incorporated property prediction into autoencoder training to learn continuous representations associated with molecular properties. Following a similar principle, RA-LSBO incorporates aircraft performance prediction into VAE training to guide the learning of latent configuration representations.
+
+Aircraft designs sharing the same discrete configuration may exhibit different performance characteristics as their continuous design variables vary. To account for these variations, the performance-prediction head takes the joint representation defined in Eq. (4) as its input. Let $\mathcal{D}_f$ denote the index set of evaluated designs with valid objective observations. The performance-prediction loss is defined as
+
+```math
+\mathcal{L}_{\mathrm{perf}}
+=
+\frac{1}{n_f}
+\sum_{i\in\mathcal{D}_f}
+\ell_{\mathrm{SL1}}
+\left(
+h_{\psi}(\boldsymbol{u}_i)
+-\widetilde{f}_i
+\right),
+\tag{5}
+```
+
+where $n_f=|\mathcal{D}_f|$ is the number of valid objective observations, $\boldsymbol{u}_i$ is the joint representation of the $i$th design, $h_{\psi}$ denotes the performance-prediction head parameterized by $\psi$, and $\widetilde{f}_i$ is the standardized objective value. The smooth $L_1$ loss, denoted by $\ell_{\mathrm{SL1}}$, applies a quadratic penalty to small prediction errors and a linear penalty to large errors. Completed evaluations with valid objective values contribute to performance supervision even when the corresponding designs violate engineering constraints. Evaluations with missing objective values are excluded from Eq. (5).
+
+To regularize the latent space, maximum mean discrepancy (MMD) is employed to match the aggregated posterior distribution to a standard normal prior (Tolstikhin et al. 2018). The aggregated posterior distribution over admissible discrete configurations is given by
+
+```math
+q_{\phi}(\boldsymbol{z})
+=
+\frac{1}{n_d}
+\sum_{i=1}^{n_d}
+q_{\phi}
+\left(
+\boldsymbol{z}\mid\boldsymbol{x}_{d,i}
+\right),
+\tag{6}
+```
+
+where $n_d$ is the number of admissible discrete configurations, and $\boldsymbol{x}_{d,i}$ denotes the $i$th discrete configuration. Matching the aggregated posterior to the prior regularizes the overall distribution of the latent representations while allowing individual configurations to retain distinct conditional distributions.
+
+The configuration reconstruction loss, latent distribution regularization, and performance-prediction loss are combined into a joint training objective,
+
+```math
+\mathcal{L}_{\mathrm{rep}}
+=
+\mathcal{L}_{\mathrm{rec}}
++
+\beta\operatorname{MMD}^{2}
+\left(
+q_{\phi}(\boldsymbol{z}),
+\mathcal{N}(\boldsymbol{0},\boldsymbol{I}_r)
+\right)
++
+\mathcal{L}_{\mathrm{perf}},
+\tag{7}
+```
+
+where $\mathcal{L}_{\mathrm{rec}}$ is the mean cross-entropy loss over the active discrete variables, $\beta$ controls the strength of latent distribution regularization, and $\boldsymbol{I}_r$ is the $r$-dimensional identity matrix. Prior to the activation of performance supervision, the training objective comprises the reconstruction loss and the latent distribution regularization term.
+
+During joint training, performance-prediction errors are backpropagated through the prediction head to update the encoder and the learnable embeddings of nominal variables. As additional objective observations become available during optimization, the configuration representations are updated to reflect the observed performance responses. The resulting continuous–latent design space provides the input for subsequent performance surrogate modeling.
 
 ---
 
@@ -158,8 +216,70 @@ q_{\phi}(\boldsymbol{z}\mid\boldsymbol{x}_d)
 
 其中，$\widetilde{\boldsymbol{x}}_c\in\mathbb{R}^{p}$ 为归一化后的连续设计变量向量，$p$ 为连续设计变量的总数，$\boldsymbol{m}_c(\boldsymbol{x}_d)\in\{0,1\}^{p}$ 为对应的激活掩码，$\odot$ 表示逐元素乘积。将激活掩码作为独立分量保留，可以区分未激活的变量与已激活但归一化取值为零的变量。由此，不同构型下的候选设计能够在统一空间中进行表示，同时保留各构型对应的变量激活关系。
 
+#### 2.1.2 性能感知的潜空间学习
+
+构型重构使 VAE 能够保留离散构型的结构信息。对于优化问题，潜空间表示还应反映不同构型之间的飞行器性能差异。在分子设计中，Gómez-Bombarelli 等（2018）将分子性质预测引入自编码器的训练过程，以学习与分子性质相关的连续表示。借鉴这一思想，RA-LSBO 在 VAE 训练过程中引入飞行器性能预测，以引导构型潜空间表示的学习。
+
+具有相同离散构型的飞行器设计可能因连续设计变量取值的不同而表现出不同的性能特征。为考虑连续设计变量对飞行器性能的影响，性能预测头采用式（4）所定义的联合表示作为输入。令 $\mathcal{D}_f$ 表示具有有效目标观测值的已评价设计的索引集合，性能预测损失定义为
+
+```math
+\mathcal{L}_{\mathrm{perf}}
+=
+\frac{1}{n_f}
+\sum_{i\in\mathcal{D}_f}
+\ell_{\mathrm{SL1}}
+\left(
+h_{\psi}(\boldsymbol{u}_i)
+-\widetilde{f}_i
+\right),
+\tag{5}
+```
+
+其中，$n_f=|\mathcal{D}_f|$ 表示有效目标观测值的数量，$\boldsymbol{u}_i$ 为第 $i$ 个设计的联合表示，$h_{\psi}$ 表示参数为 $\psi$ 的性能预测头，$\widetilde{f}_i$ 为标准化后的目标值。平滑 $L_1$ 损失函数 $\ell_{\mathrm{SL1}}$ 对较小的预测误差施加二次惩罚，对较大的预测误差施加线性惩罚。对于已完成评价且具有有效目标值的设计，即使其违反工程约束，相应的目标观测仍可用于性能监督。缺少目标值的评价样本不参与式（5）的计算。
+
+为对潜空间进行正则化，采用最大均值差异（MMD）度量聚合后验分布与标准正态先验分布之间的差异（Tolstikhin 等，2018）。所有允许的离散构型所对应的聚合后验分布可表示为
+
+```math
+q_{\phi}(\boldsymbol{z})
+=
+\frac{1}{n_d}
+\sum_{i=1}^{n_d}
+q_{\phi}
+\left(
+\boldsymbol{z}\mid\boldsymbol{x}_{d,i}
+\right),
+\tag{6}
+```
+
+其中，$n_d$ 为允许的离散构型数量，$\boldsymbol{x}_{d,i}$ 表示第 $i$ 个离散构型。通过使聚合后验分布与先验分布相匹配，可以对潜空间表示的整体分布进行约束，同时允许不同构型保留各自的条件分布特征。
+
+将构型重构损失、潜变量分布正则项与性能预测损失相结合，得到联合训练目标
+
+```math
+\mathcal{L}_{\mathrm{rep}}
+=
+\mathcal{L}_{\mathrm{rec}}
++
+\beta\operatorname{MMD}^{2}
+\left(
+q_{\phi}(\boldsymbol{z}),
+\mathcal{N}(\boldsymbol{0},\boldsymbol{I}_r)
+\right)
++
+\mathcal{L}_{\mathrm{perf}},
+\tag{7}
+```
+
+其中，$\mathcal{L}_{\mathrm{rec}}$ 为有效离散变量上的平均交叉熵重构损失，$\beta$ 用于控制潜变量分布正则化的强度，$\boldsymbol{I}_r$ 为 $r$ 维单位矩阵。在启用性能监督之前，训练目标由重构损失与潜变量分布正则项组成。
+
+在联合训练过程中，性能预测误差通过预测头反向传播，更新编码器及名义变量的可学习嵌入向量。随着优化过程中目标观测信息的不断积累，构型潜空间表示随之更新，以反映已有的性能响应特征。由此形成的连续变量与潜变量联合设计空间为后续性能代理建模提供输入。
+
 ---
 
 ## 参考文献
 
 Kingma DP, Welling M (2014) Auto-Encoding Variational Bayes. *International Conference on Learning Representations (ICLR).*
+
+Gómez-Bombarelli R et al. (2018) Automatic Chemical Design Using a Data-Driven Continuous Representation of Molecules. *ACS Central Science*, 4(2), 268–276.
+
+Tolstikhin I, Bousquet O, Gelly S, Schölkopf B (2018) Wasserstein Auto-Encoders. *International Conference on Learning Representations (ICLR).*
