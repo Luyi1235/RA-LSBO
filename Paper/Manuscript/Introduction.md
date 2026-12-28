@@ -2,7 +2,7 @@
 
 [论文工作区](../README.md) · [论文框架](../02_Paper_Outline.md) · [写作交接](../Handover.md)
 
-**2026-12-28 · 已确认第 1–6 段**　英文主稿与中文对照稿按自然段一一对应。参考文献按首次引用顺序排列。
+**2026-12-28 · 已确认第 1–7 段**　英文主稿与中文对照稿按自然段一一对应。参考文献按首次引用顺序排列。
 
 ## 1 Introduction
 
@@ -18,6 +18,8 @@ In multidisciplinary aircraft design, some design evaluations terminate before a
 
 To identify feasible designs with better performance within a limited evaluation budget, previous studies have explored the use of information from incomplete evaluations to guide subsequent search. Bussemaker et al. (2024) used binary evaluation outcomes to predict the probability of successful evaluation in system architecture optimization. Wang and Li (2024) developed a Gaussian process (GP) model with heterogeneous likelihoods to incorporate numerical constraint values from feasible designs and constraint violation indicators from infeasible designs. These approaches allow information from unsuccessful evaluations to contribute to the identification of potentially infeasible regions. However, designs that violate the same constraint receive identical violation indicators even when the magnitudes of their violations differ considerably. Additional information can be extracted from numerical observations recorded prior to termination. In controller tuning, Stenger et al. (2024) estimated the total cost of an interrupted trial by combining the accumulated cost with a prediction of the remaining cost. In this formulation, the observed cost constitutes part of the optimization objective. In multidisciplinary aircraft design, however, the physical quantity that triggers evaluation termination may differ from the design objective. For certain engineering constraints, the governing physical relationships allow a lower bound on the final value of the constrained quantity to be established from the available observations. When this bound exceeds the prescribed upper limit, the difference quantifies the minimum extent of constraint violation, providing additional information for predicting constraint satisfaction in other candidate designs.
 
+When only a few evaluations are available for an aircraft configuration, observations from related configurations can help predict the risk of constraint violation in candidate designs. Tfaily et al. (2026) incorporated surrogate models pretrained on five previous aircraft design problems into a constrained Bayesian optimization framework, improving the predictive accuracy of both objective and constraint surrogates. In the joint optimization of aircraft configurations and continuous design variables, however, evaluation data for different configurations accumulate gradually as the optimization proceeds. Few observations may be available for each configuration, and early termination may further limit the number of observations of final constraint values. Under these conditions, transferring information through surrogate models trained independently for each configuration becomes difficult. The hierarchical relationships among aircraft configurations provide a basis for sharing partial observations across related configurations while accounting for differences in their constraint responses.
+
 ## 1 引言
 
 飞行器概念设计需要确定飞行器的总体构型及其各部件的尺寸，以满足给定的飞行任务需求。机体布局和推进布局等离散构型选择决定了连续设计变量的激活状态，并可能进一步限制其取值范围，由此形成层级混合变量设计空间（Saves 等，2026）。反过来，连续设计变量的取值也会影响不同构型之间的相对性能。例如，Ma 等（2024）针对双机身构型和支撑翼构型开展了气动结构优化研究。两种构型均将机翼平面形状、翼型几何参数及翼盒结构参数作为设计变量，而支撑翼构型还额外引入了支撑杆截面相对厚度作为设计变量。优化后的两种构型相较于各自的初始方案，燃油质量分别降低了约13%和10%。由于各构型的性能潜力取决于与之匹配的设计参数，过早确定总体构型可能排除一些经过参数优化后才能充分展现性能潜力的设计方案。因此，有必要在统一的层级设计空间内对离散构型与连续设计变量进行联合优化。
@@ -31,6 +33,8 @@ To identify feasible designs with better performance within a limited evaluation
 在飞行器多学科设计中，部分候选设计的评价过程可能在获得目标值之前中止，进一步限制了可供不同构型共享的性能信息。Tfaily 等（2024）的研究表明，部分飞行器设计方案能够顺利完成起飞和爬升阶段的任务仿真，但在进入巡航阶段时，由于可用推力不足以维持规定的巡航速度，导致任务仿真失败。在喷气发动机构型优化研究中，Bussemaker 等（2024）发现，约50%的随机采样设计点因热力循环分析或发动机定尺寸计算不收敛而评价失败。为降低计算成本，Rahi 等（2021）针对目标函数与约束可独立评价的优化问题，提出了一种部分评价策略。该策略依次评价各项约束，一旦发现约束违反便中止后续评价，仅对满足全部约束的设计方案计算目标值。在这种情况下，即使尚未获得目标值，中止前获得的约束数值仍构成能够反映设计可行性的部分观测。若仅利用完整评价数据构建代理模型，这些观测信息将被丢弃，使得反复违反约束的区域与尚未探索的区域难以区分。优化器因而可能在相关构型中反复选取容易违反相似约束的设计方案，减少了可用于改进可行设计的评价次数。
 
 为在有限的评价预算下获得性能更优的可行设计，已有研究尝试利用不完整评价中获得的信息指导后续搜索。Bussemaker 等（2024）在系统构型优化中利用评价成功与失败的二元标签预测评价成功概率。Wang 和 Li（2024）构建了具有异质似然函数的高斯过程（GP）模型，将可行设计的约束数值与不可行设计的约束违反信息纳入统一的代理模型。上述方法能够利用评价失败或约束违反的记录识别潜在的不可行区域。然而，对于违反同一约束的不同设计方案，即使其约束违反程度存在较大差异，所获得的越限事件标签仍然相同。评价中止前保留的数值观测则能够提供进一步的信息。在控制器参数优化研究中，Stenger 等（2024）将中止前的累积代价与剩余代价的预测值相结合，估计提前中止试验的总代价。在该研究中，已观测代价本身构成了优化目标的一部分。然而，在飞行器多学科设计中，触发评价中止的物理量与设计目标可能有所不同。对于部分工程约束，根据相应的物理规律，仍可利用评价中止前的观测值确定受约束物理量在评价完成时至少会达到的数值。若该数值超过规定的约束上限，便可进一步确定设计方案至少会在多大程度上违反约束，从而为其他候选设计的约束满足情况预测提供定量依据。
+
+当单个飞行器构型的评价样本较少时，相关构型的观测信息可为预测候选设计违反约束的风险提供补充依据。Tfaily 等（2026）将基于五个已有飞行器设计问题预先训练的代理模型引入约束贝叶斯优化框架，提高了目标函数与约束函数代理模型的预测精度。然而，在飞行器构型与连续设计变量的联合优化过程中，不同构型的评价数据随着优化的进行逐步获得。各构型所能获得的观测样本可能较少，评价提前中止还会进一步限制约束终值的获取。在这种情况下，难以通过独立训练各构型的代理模型实现信息迁移。飞行器构型之间的层级关系为相关构型之间共享部分观测信息提供了依据，同时有助于表征不同构型之间的约束响应差异。
 
 ## References
 
@@ -57,3 +61,5 @@ Rahi KH, Singh HK, Ray T (2021) Partial Evaluation Strategies for Expensive Evol
 Wang S, Li K (2024) Constrained Bayesian Optimization under Partial Observations: Balanced Improvements and Provable Convergence. *Proceedings of the AAAI Conference on Artificial Intelligence* 38(14), 15607–15615. [DOI](https://doi.org/10.1609/aaai.v38i14.29488)
 
 Stenger D, Scheurenberg D, Vallery H, Trimpe S (2024) Early Stopping Bayesian Optimization for Controller Tuning. *2024 IEEE 63rd Conference on Decision and Control (CDC)*, 3747–3753. [DOI](https://doi.org/10.1109/CDC56724.2024.10886051)
+
+Tfaily A, Diouane Y, Bartoli N, Kokkolaras M (2026) Transfer learning in Bayesian optimization for aircraft design. *Structural and Multidisciplinary Optimization* 69, 226. [DOI](https://doi.org/10.1007/s00158-026-04424-5)
