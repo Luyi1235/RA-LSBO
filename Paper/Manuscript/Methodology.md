@@ -2,7 +2,7 @@
 
 [论文工作区](../README.md) · [论文框架](../02_Paper_Outline.md) · [第 1 章引言](Introduction.md) · [写作交接](../Handover.md)
 
-**2026-12-28 · 第 2 章章首、§2.1.1 及 §2.1.2 定稿**　英文主稿与中文译稿共用公式（1）至（7）和图 1 的编号。 [中英文 Word 版](RA-LSBO-Methodology-2.1.2.docx)
+**2026-12-29 · 第 2 章章首及 §2.1 定稿**　英文主稿与中文译稿共用公式（1）至（10）和图 1 的编号。 [中英文 Word 版](RA-LSBO-Methodology-2.1.3.docx)
 
 ## 2 Risk-Aware Latent-Space Bayesian Optimization
 
@@ -137,6 +137,54 @@ q_{\phi}(\boldsymbol{z}),
 where $\mathcal{L}_{\mathrm{rec}}$ is the mean cross-entropy loss over the active discrete variables, $\beta$ controls the strength of latent distribution regularization, and $\boldsymbol{I}_r$ is the $r$-dimensional identity matrix. Prior to the activation of performance supervision, the training objective comprises the reconstruction loss and the latent distribution regularization term.
 
 During joint training, performance-prediction errors are backpropagated through the prediction head to update the encoder and the learnable embeddings of nominal variables. As additional objective observations become available during optimization, the configuration representations are updated to reflect the observed performance responses. The resulting continuous–latent design space provides the input for subsequent performance surrogate modeling.
+
+#### 2.1.3 Performance Surrogate in the Joint Design Space
+
+The performance-prediction head introduced in Section 2.1.2 guides the learning of configuration representations. To assess the potential for performance improvement during Bayesian optimization, a GP surrogate is constructed in the joint design space to predict aircraft performance and quantify the associated uncertainty.
+
+The GP is trained using all evaluated designs with valid objective observations. For the minimization problem defined in Eq. (1), the objective values are negated and standardized so that larger values indicate better performance. Let $y_i=(\bar{f}-f_i)/s_f$ denote the standardized performance of the $i$th design, where $\bar{f}$ and $s_f$ are the mean and standard deviation of the available objective values, respectively. Following Rasmussen and Williams (2006), a zero-mean GP with a Matérn $5/2$ covariance function is adopted:
+
+```math
+k_y(\bar{\boldsymbol{u}},\bar{\boldsymbol{u}}')
+=
+\left(1+\sqrt{5}\rho+\frac{5}{3}\rho^2\right)
+\exp\left(-\sqrt{5}\rho\right),
+\tag{8}
+```
+
+where $\bar{\boldsymbol{u}}$ and $\bar{\boldsymbol{u}}'$ are the normalized joint representations of two designs defined in Eq. (4), and $\rho=\|\bar{\boldsymbol{u}}-\bar{\boldsymbol{u}}'\|_2/\ell$ is their scaled Euclidean distance. The characteristic length scale $\ell$ is determined from the root-mean-square distance between two inputs independently drawn from the training set.
+
+For designs sharing the same discrete configuration, the distance in Eq. (8) depends on the differences in their active continuous design variables. Across configurations, the activation masks and the learned configuration representations also contribute to this distance. The resulting covariance structure allows performance observations from related configurations to contribute to predictions for sparsely sampled configurations.
+
+Given a candidate design with normalized joint representation $\bar{\boldsymbol{u}}_*$, the posterior mean of the performance GP is given by
+
+```math
+\mu_y(\bar{\boldsymbol{u}}_*)
+=
+\boldsymbol{k}_*^{\mathrm{T}}
+\left(
+\boldsymbol{K}_y+\sigma_{\varepsilon}^{2}\boldsymbol{I}_{n_f}
+\right)^{-1}
+\boldsymbol{y},
+\tag{9}
+```
+
+where $\boldsymbol{y}\in\mathbb{R}^{n_f}$ is the vector of standardized performance observations, $\boldsymbol{K}_y\in\mathbb{R}^{n_f\times n_f}$ is the covariance matrix of the training inputs, and $\boldsymbol{k}_*\in\mathbb{R}^{n_f}$ contains the covariances between the candidate and the training inputs. The parameter $\sigma_{\varepsilon}^{2}$ denotes the observation noise variance, and $\boldsymbol{I}_{n_f}$ is the $n_f$-dimensional identity matrix. The corresponding posterior variance is
+
+```math
+\sigma_y^2(\bar{\boldsymbol{u}}_*)
+=
+k_y(\bar{\boldsymbol{u}}_*,\bar{\boldsymbol{u}}_*)
+-
+\boldsymbol{k}_*^{\mathrm{T}}
+\left(
+\boldsymbol{K}_y+\sigma_{\varepsilon}^{2}\boldsymbol{I}_{n_f}
+\right)^{-1}
+\boldsymbol{k}_*.
+\tag{10}
+```
+
+The posterior mean and standard deviation characterize the predicted performance of a candidate design and the associated uncertainty, respectively. Both quantities are used to assess the potential for performance improvement during candidate selection. When a multidisciplinary evaluation terminates before the objective value becomes available, the resulting design lacks the performance observation required for GP training. However, the physical quantities recorded prior to termination may still provide information on the extent of constraint violation, which can be used to estimate the risk of constraint violation for other candidate designs.
 
 ---
 
@@ -274,6 +322,54 @@ q_{\phi}(\boldsymbol{z}),
 
 在联合训练过程中，性能预测误差通过预测头反向传播，更新编码器及名义变量的可学习嵌入向量。随着优化过程中目标观测信息的不断积累，构型潜空间表示随之更新，以反映已有的性能响应特征。由此形成的连续变量与潜变量联合设计空间为后续性能代理建模提供输入。
 
+#### 2.1.3 联合设计空间中的性能代理
+
+第 2.1.2 节引入的性能预测头用于引导构型表示的学习。为评估贝叶斯优化过程中候选设计的性能改进潜力，在联合设计空间中建立 GP 代理模型，预测飞行器性能并量化相应的不确定性。
+
+采用所有具有有效目标观测值的已评价设计训练 GP。对于式（1）所定义的最小化问题，将目标值取负并进行标准化，使较大的数值对应更优的性能。令 $y_i=(\bar{f}-f_i)/s_f$ 表示第 $i$ 个设计的标准化性能值，其中，$\bar{f}$ 和 $s_f$ 分别为已有有效目标观测值的均值和标准差。参照 Rasmussen 和 Williams（2006），采用零均值 GP，并选取 Matérn $5/2$ 协方差函数：
+
+```math
+k_y(\bar{\boldsymbol{u}},\bar{\boldsymbol{u}}')
+=
+\left(1+\sqrt{5}\rho+\frac{5}{3}\rho^2\right)
+\exp\left(-\sqrt{5}\rho\right),
+\tag{8}
+```
+
+其中，$\bar{\boldsymbol{u}}$ 和 $\bar{\boldsymbol{u}}'$ 分别为两个设计由式（4）定义的联合表示经过归一化后的向量，$\rho=\|\bar{\boldsymbol{u}}-\bar{\boldsymbol{u}}'\|_2/\ell$ 为两者之间的尺度化欧氏距离。特征长度尺度 $\ell$ 由训练集中独立抽取的两个输入向量之间距离的均方根确定。
+
+对于具有相同离散构型的设计，式（8）中的距离取决于其有效连续设计变量的取值差异。对于不同构型的设计，变量激活掩码及学习得到的构型表示也会影响这一距离。由此建立的协方差关系使相关构型的性能观测能够用于样本稀缺构型的性能预测。
+
+对于归一化联合表示为 $\bar{\boldsymbol{u}}_*$ 的候选设计，性能 GP 的后验均值为
+
+```math
+\mu_y(\bar{\boldsymbol{u}}_*)
+=
+\boldsymbol{k}_*^{\mathrm{T}}
+\left(
+\boldsymbol{K}_y+\sigma_{\varepsilon}^{2}\boldsymbol{I}_{n_f}
+\right)^{-1}
+\boldsymbol{y},
+\tag{9}
+```
+
+其中，$\boldsymbol{y}\in\mathbb{R}^{n_f}$ 为标准化性能观测值向量，$\boldsymbol{K}_y\in\mathbb{R}^{n_f\times n_f}$ 为训练样本的协方差矩阵，$\boldsymbol{k}_*\in\mathbb{R}^{n_f}$ 为候选设计与各训练样本之间的协方差向量，$\sigma_{\varepsilon}^{2}$ 为观测噪声方差，$\boldsymbol{I}_{n_f}$ 为 $n_f$ 维单位矩阵。相应的后验方差为
+
+```math
+\sigma_y^2(\bar{\boldsymbol{u}}_*)
+=
+k_y(\bar{\boldsymbol{u}}_*,\bar{\boldsymbol{u}}_*)
+-
+\boldsymbol{k}_*^{\mathrm{T}}
+\left(
+\boldsymbol{K}_y+\sigma_{\varepsilon}^{2}\boldsymbol{I}_{n_f}
+\right)^{-1}
+\boldsymbol{k}_*.
+\tag{10}
+```
+
+后验均值和标准差分别表征候选设计的预测性能及其不确定性，二者共同用于评估候选设计的性能改进潜力。当多学科评价在获得目标值之前中止时，相应设计缺少训练性能 GP 所需的性能观测。然而，评价中止前记录的物理量仍可能提供有关约束违反程度的信息，进而用于估计其他候选设计违反相应约束的风险。
+
 ---
 
 ## 参考文献
@@ -283,3 +379,5 @@ Kingma DP, Welling M (2014) Auto-Encoding Variational Bayes. *International Conf
 Gómez-Bombarelli R et al. (2018) Automatic Chemical Design Using a Data-Driven Continuous Representation of Molecules. *ACS Central Science*, 4(2), 268–276.
 
 Tolstikhin I, Bousquet O, Gelly S, Schölkopf B (2018) Wasserstein Auto-Encoders. *International Conference on Learning Representations (ICLR).*
+
+Rasmussen CE, Williams CKI (2006) *Gaussian Processes for Machine Learning*. MIT Press, Cambridge, MA.

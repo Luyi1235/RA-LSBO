@@ -34,7 +34,7 @@ Wang 和 Li（2024）研究了部分观测下的约束贝叶斯优化，Stenger 
 
 ## 2. 风险感知潜空间贝叶斯优化
 
-*Risk-Aware Latent-Space Bayesian Optimization* · [章首、§2.1.1 及 §2.1.2 中英文定稿](Manuscript/Methodology.md)
+*Risk-Aware Latent-Space Bayesian Optimization* · [章首及 §2.1 中英文定稿](Manuscript/Methodology.md)
 
 定义层级混合变量优化问题。部分观测指一次评价仅能获得部分目标或约束信息。区分评价是否完成、目标值是否可得及各约束是否可判定。仅有中止记录时，只利用可核实的事件信息，不填补未知目标值。用框架图说明两个代理如何共同指导选点。
 

@@ -6,7 +6,7 @@
 
 **2026-12-28 · 第 3 章总述、设计空间与任务说明**
 
-题目为《部分观测下飞行器层级混合变量设计的风险感知潜空间贝叶斯优化》。英文题目为 *Risk-Aware Latent-Space Bayesian Optimization for Hierarchical Mixed-Variable Aircraft Design under Partial Observations*。面向 *Structural and Multidisciplinary Optimization* 的工程优化读者。[第 2 章章首、§2.1.1 及 §2.1.2 中英文稿](Manuscript/Methodology.md)已于 2026-12-28 定稿，图 1 暂留占位。式（4）将掩码处理后的归一化连续变量、激活掩码和构型潜变量后验均值拼接为联合表示。§2.1.2 的式（5）至（7）依次给出性能预测损失、聚合后验分布和联合训练目标。式（5）只对有效目标观测计算。正则化系数与启用性能监督的观测数量在 §3.3 交代。自 §2.1.3 及式（8）起接续写作，每段先写英文，再给出中文译稿。约束函数值下界在 §2.2.1 引入，评价预算 $N$ 在 §2.5 定义。第 3 至 5 章保留 Word 中的标题、层次和已有说明，暂缓撰写实验结论与摘要。
+题目为《部分观测下飞行器层级混合变量设计的风险感知潜空间贝叶斯优化》。英文题目为 *Risk-Aware Latent-Space Bayesian Optimization for Hierarchical Mixed-Variable Aircraft Design under Partial Observations*。面向 *Structural and Multidisciplinary Optimization* 的工程优化读者。[第 2 章章首及 §2.1 中英文稿](Manuscript/Methodology.md)已于 2026-12-29 定稿，图 1 暂留占位。式（4）将掩码处理后的归一化连续变量、激活掩码和构型潜变量后验均值拼接为联合表示。§2.1.2 的式（5）至（7）依次给出性能预测损失、聚合后验分布和联合训练目标。式（5）只对有效目标观测计算。正则化系数与启用性能监督的观测数量在 §3.3 交代。§2.1.3 的式（8）至（10）依次给出 Matérn 5/2 协方差函数、性能 GP 的后验均值与后验方差。最小化目标取负并标准化，性能值越大表示性能越优。自 §2.2 及式（11）起接续写作，每段先写英文，再给出中文译稿。约束函数值下界在 §2.2.1 引入，评价预算 $N$ 在 §2.5 定义。第 3 至 5 章保留 Word 中的标题、层次和已有说明，暂缓撰写实验结论与摘要。
 
 **2026-12-25 更新**　[第三项创新和 A3 的确认原文](A3-Performance-Risk.md)用于引言、§2.4 及消融设计。第三项创新统合部分观测建模与跨构型风险共享，正式 A3 改为移除过程风险引导。§3.3 说明干预，§4.1.2 分析解析算例，§4.2.3 对照两项 X-57 任务中各模块的作用。
 
@@ -80,6 +80,6 @@
 <a id="start"></a>
 ## 6　可直接转交的指令
 
-> 请先阅读 Luyi1235/RA-LSBO 的 paper/r9-methodology 分支下 Paper/Writing-Brief.md、Paper/Handover.md 与 Paper/RA-LSBO小论文框架_20261227.docx，记录提交，查阅其中链接的技术底稿、固定实现、引用方案与正式 A3 说明，并研读Paper/Writing-Style.md 和 Paper/Sources/README.md 所列的两份带批注 Word、S-LSBO 英文现稿及三份规范截图。接续已归档的引言及 Paper/Manuscript/Methodology.md 中的章首、§2.1.1 及 §2.1.2 定稿，按第 2 章的确认框架逐段撰写。参照 SMO 和 AIAA Journal 的英文研究论文直接写英文，通读修订后再译为中文。框架是论证锚点，按需要补充原始文献、定量证据和段落过渡，以肯定、准确的学术语言行文。从 §2.1.3 联合设计空间中的性能代理开始讨论。
+> 请先阅读 Luyi1235/RA-LSBO 的 paper/r9-methodology 分支下 Paper/Writing-Brief.md、Paper/Handover.md 与 Paper/RA-LSBO小论文框架_20261227.docx，记录提交，查阅其中链接的技术底稿、固定实现、引用方案与正式 A3 说明，并研读Paper/Writing-Style.md 和 Paper/Sources/README.md 所列的两份带批注 Word、S-LSBO 英文现稿及三份规范截图。接续已归档的引言及 Paper/Manuscript/Methodology.md 中的章首及 §2.1 定稿，按第 2 章的确认框架逐段撰写。参照 SMO 和 AIAA Journal 的英文研究论文直接写英文，通读修订后再译为中文。框架是论证锚点，按需要补充原始文献、定量证据和段落过渡，以肯定、准确的学术语言行文。从 §2.2 基于部分观测的约束风险建模开始讨论。
 
 **原件校验**　SHA-256 `753951c9c0ebebfc5da16d2294889e5ab2e87157018f10e9e9143ac784935d2b`。
