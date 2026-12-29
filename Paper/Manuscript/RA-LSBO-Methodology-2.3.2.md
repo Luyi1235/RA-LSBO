@@ -68,7 +68,7 @@ where $C_{j,-i}(\boldsymbol{x}_*,\boldsymbol{x}_*)$ is the predictive variance b
 
 The second term in Eq. (23) represents the reduction in predictive variance attributable to the $i$th observation. An observation from another configuration can reduce the predictive uncertainty of the candidate design when their constraint responses remain correlated after conditioning on the other observations. For a given conditional covariance structure, a larger uncertainty in the estimated final constraint value reduces the contribution of the corresponding partial observation.
 
-The posterior mean obtained from Eq. (22) and the square root of the posterior variance obtained from Eq. (23) are used in Eq. (18) to estimate the probability of constraint satisfaction. Through the hierarchical kernel, RA-LSBO shares constraint information across related configurations while preserving configuration-specific differences in constraint responses. The observation variance introduced in Section 2.2 further accounts for the uncertainty associated with partial observations during information sharing. This enables partial observations from terminated evaluations to inform risk predictions for candidate configurations with few or no observations of the corresponding constraint.
+The posterior mean obtained from Eq. (22) and the square root of the posterior variance obtained from Eq. (23) are used in Eq. (18) to estimate the probability of constraint satisfaction. Through the hierarchical kernel, RA-LSBO shares constraint information across related configurations while preserving configuration-specific differences in constraint responses. The observation variance introduced in Section 2.2 further accounts for the uncertainty associated with partial observations during information sharing. Even when few or no observations of a given constraint are available for a candidate configuration, RA-LSBO can draw on both complete and partial observations from related configurations to predict the risk of constraint violation.
 
 ---
 
@@ -142,4 +142,4 @@ v_i
 
 式（23）中的第二项表示第 $i$ 个观测样本所带来的预测方差减小量。当给定其他观测信息后，两个设计的约束响应仍具有相关性时，来自其他构型的观测信息可以降低当前候选设计的预测不确定性。在给定条件协方差结构的情况下，估计得到的约束终值所具有的不确定性越大，相应部分观测对降低预测不确定性的贡献越小。
 
-将式（22）所得的后验均值与式（23）所得后验方差的平方根代入式（18），即可估计候选设计的约束满足概率。RA-LSBO 通过层级核函数在相关构型之间共享约束信息，同时保留各构型特有的约束响应差异。第 2.2 节引入的观测方差进一步使信息共享过程考虑了部分观测所具有的不确定性。由此，即使某一候选构型仅具有少量相应约束的观测样本，甚至尚未获得该约束的观测信息，仍可利用相关构型中止评价所提供的部分观测进行风险预测。
+将式（22）所得的后验均值与式（23）所得后验方差的平方根代入式（18），即可估计候选设计的约束满足概率。RA-LSBO 通过层级核函数在相关构型之间共享约束信息，同时保留各构型特有的约束响应差异。第 2.2 节引入的观测方差进一步使信息共享过程考虑了部分观测所具有的不确定性。由此，即使某一候选构型仅具有少量相应约束的观测样本，甚至尚未获得该约束的观测信息，RA-LSBO 仍可综合利用相关构型的完整观测与部分观测，预测候选设计违反该约束的风险。
