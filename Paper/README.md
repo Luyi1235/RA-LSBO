@@ -12,6 +12,8 @@
 
 **第 2 章章首及 §2.1 · 2026-12-29 已定稿**　[中英文正文](Manuscript/Methodology.md) · [中英文 Word 版](Manuscript/RA-LSBO-Methodology-2.1.3.docx)。已收录优化问题、层级混合变量的联合表示、性能感知的潜空间学习及联合设计空间中的性能代理，含式（1）至（10）。图 1 暂留占位。接续撰写 §2.2 基于部分观测的约束风险建模。按[已确认的章节结构](02_Paper_Outline.md)逐段写英文并附中文译稿。技术底稿使用旧节号，查阅时参照[节号与公式对照](Handover.md#map)。
 
+**第 3 章 · 实验设计**　[章首中英文定稿](Manuscript/Experimental-Setup.md) · [章首 Word 版](Manuscript/RA-LSBO-Experimental-Setup-Opening.docx)
+
 **第 4 章 · §4.1 简化电动飞机解析算例**　[32 次评价后的可行域边界预测](Manuscript/Chapter-4/Feasibility-N32/README.md) · [双语 Word 稿](Manuscript/Chapter-4/Feasibility-N32/RA-LSBO-N32-Feasibility.docx) · [合图 PDF](Manuscript/Chapter-4/Feasibility-N32/RA-LSBO-N32-Layouts.pdf)。中英文论述与图题已定稿，图号待合稿时统一编排。
 
 **写作重点**　引言先说明过早固定构型为何可能排除有潜力的方案，再引出统一设计空间中的联合优化，进而讨论有限预算下如何利用部分观测。第 2.4 节介绍[性能–风险双代理架构](A3-Performance-Risk.md)。第 3.3 节定义三项消融。第 4.1.2 节报告解析算例的消融结果，第 4.2.3 节按消融项对照 X-57 两案。
