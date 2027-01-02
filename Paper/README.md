@@ -16,6 +16,8 @@
 
 **第 4 章 · §4.1 简化电动飞机解析算例**　[4.1.1 优化算法的性能比较 · 中英文定稿](Manuscript/Results-and-Discussion-4.1.1.md) · [Word 图文稿](Manuscript/RA-LSBO-4.1.1.docx)
 
+[4.1.2 消融实验分析 · 中英文定稿](Manuscript/Results-and-Discussion-4.1.2.md) · [Word 图文稿（图 12、13）](Manuscript/RA-LSBO-4.1.2.docx)
+
 [图 11 可行域边界预测材料](Manuscript/Chapter-4/Feasibility-N32/README.md) · [合图 PDF](Manuscript/Chapter-4/Feasibility-N32/RA-LSBO-N32-Layouts.pdf)。图 11 的中英文论述与图题以第 4.1.1 节定稿为准。
 
 **写作重点**　引言先说明过早固定构型为何可能排除有潜力的方案，再引出统一设计空间中的联合优化，进而讨论有限预算下如何利用部分观测。第 2.4 节介绍[性能–风险双代理架构](A3-Performance-Risk.md)。第 3.3 节定义三项消融。第 4.1.2 节报告解析算例的消融结果，第 4.2.3 节按消融项对照 X-57 两案。
